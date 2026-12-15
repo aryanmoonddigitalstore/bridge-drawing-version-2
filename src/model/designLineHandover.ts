@@ -25,6 +25,10 @@ import {
 } from './bridgeTemplates';
 import { DEFAULT_GIRDER_PARAMS, GirderDrawingParams } from './girderParams';
 import {
+  CompositeCommonVariables,
+  DEFAULT_COMPOSITE_SUITE,
+} from './compositeBridgeSuite';
+import {
   pickMainBarsForArea,
   pickSlabSpacingForArea,
   pickStirrupSpacingForArea,
@@ -291,14 +295,14 @@ export const BRIDGE_TYPE_TEMPLATE_REGISTRY: Record<string, BridgeTypeRegistryEnt
   },
   SPLATE: {
     code: 'SPLATE',
-    familyName: 'Composite Structural Steel Plate Girder + RCC Deck',
-    templateId: 'steel-plate-composite',
+    familyName: 'Composite Structural Steel Plate Girder + RCC Deck (15-Sheet Suite)',
+    templateId: 'composite-steel-bridge',
     ready: true,
   },
   SBOX: {
     code: 'SBOX',
-    familyName: 'Composite Structural Steel Box Girder + RCC Deck',
-    templateId: 'steel-plate-composite',
+    familyName: 'Composite Structural Steel Box Girder + RCC Deck (15-Sheet Suite)',
+    templateId: 'composite-steel-bridge',
     ready: true,
   },
   SLAB: {
@@ -339,7 +343,7 @@ export function resolveTemplateIdForBridgeType(spanTypeCode: string): string | n
     return BRIDGE_TYPE_TEMPLATE_REGISTRY[key].templateId;
   }
   if (key.includes('PSCI') || key.includes('PSC')) return 'psc-l-girder';
-  if (key.includes('SPLATE') || key.includes('STEEL') || key.includes('COMPOSITE')) return 'steel-plate-composite';
+  if (key.includes('SPLATE') || key.includes('STEEL') || key.includes('COMPOSITE')) return 'composite-steel-bridge';
   if (key.includes('TBEAM') || key.includes('T-BEAM')) return 'rcc-tbeam-deck';
   if (key.includes('BOXB') || key.includes('CULVERT')) return 'rcc-box-culvert';
   return null;
@@ -884,4 +888,158 @@ export function mapHandoverToDeclarativeVars(
   }
 
   return { values, demands, warnings };
+}
+
+// ============================================================================
+// 7. Mapper C: Handover -> Complete 15-Sheet Composite Steel Girder Bridge Suite
+// ============================================================================
+
+export function mapHandoverToCompositeSuite(
+  handover: DesignLineHandoverPayload,
+  spanIndex = 0
+): {
+  compositeVars: CompositeCommonVariables;
+  demands: SteelAreaDemandMap;
+  warnings: string[];
+} {
+  const report = handover.steel_requirement_report;
+  const bs = report.bridge_summary;
+  const g3d = handover.geometry_3d;
+  const sp = g3d?.spans?.[spanIndex] ?? g3d?.spans?.[0];
+  const dk = g3d?.deck;
+  const tg = g3d?.tbeam_girder;
+  const steel = g3d?.steel_spec;
+  const levels = report.vertical_levels_matrix?.[0];
+  const warnings: string[] = [];
+
+  const next: CompositeCommonVariables = { ...DEFAULT_COMPOSITE_SUITE };
+
+  const numSpans = Math.max(1, Math.min(8, bs.num_spans || bs.span_lengths_m?.length || next.numSpans));
+  const L_c2c_m = sp?.L_c2c_m ?? bs.span_lengths_m?.[spanIndex] ?? bs.span_lengths_m?.[0] ?? 25.0;
+  const L_eff_m = sp?.L_eff_brg_m ?? Math.max(5.0, L_c2c_m - 0.8);
+  const deckW_m = dk?.overall_width_m ?? bs.overall_width_m ?? 12.0;
+  const cw_m = dk?.carriageway_width_m ?? bs.carriageway_m ?? 11.0;
+  const ds_m = sp?.ds_m ?? dk?.slab_thk_m ?? 0.25;
+
+  next.numSpans = numSpans;
+  next.spanLength = Math.round(clamp(L_c2c_m * 1000, 10000, 50000));
+  next.effectiveSpan = Math.round(clamp(L_eff_m * 1000, 9000, 49200));
+  next.deckWidth = Math.round(clamp(deckW_m * 1000, 7500, 18000));
+  next.carriagewayWidth = Math.round(clamp(cw_m * 1000, 6500, 16500));
+  next.deckSlabThickness = Math.round(clamp(ds_m * 1000, 200, 350));
+  if (dk?.crash_barrier_w_m) next.crashBarrierWidth = Math.round(clamp(dk.crash_barrier_w_m * 1000, 350, 750));
+  if (dk?.crash_barrier_h_m) next.crashBarrierHeight = Math.round(clamp(dk.crash_barrier_h_m * 1000, 900, 1300));
+  if (dk?.wearing_coat_m) next.wearingCoatThickness = Math.round(clamp(dk.wearing_coat_m * 1000, 40, 100));
+  if (sp?.nG || tg?.num_girders) next.numGirders = clamp(sp?.nG ?? tg?.num_girders ?? 4, 2, 8);
+  if (sp?.sp || tg?.girder_spacing_m) {
+    next.girderSpacing = Math.round(clamp((sp?.sp ?? tg?.girder_spacing_m ?? 3.0) * 1000, 1800, 4200));
+  }
+  if (tg?.haunch_h_m) next.haunchDepth = Math.round(clamp(tg.haunch_h_m * 1000, 50, 200));
+
+  if (steel) {
+    if (steel.hw_m) next.steelWebDepth = Math.round(clamp(steel.hw_m * 1000, 800, 2800));
+    if (steel.tw_m) next.steelWebThick = Math.round(clamp(steel.tw_m * 1000, 10, 32));
+    if (steel.bft_m) next.steelTopFlangeW = Math.round(clamp(steel.bft_m * 1000, 250, 800));
+    if (steel.tft_m) next.steelTopFlangeT = Math.round(clamp(steel.tft_m * 1000, 14, 50));
+    if (steel.bfb_m) next.steelBotFlangeW = Math.round(clamp(steel.bfb_m * 1000, 300, 1000));
+    if (steel.tfb_m) next.steelBotFlangeT = Math.round(clamp(steel.tfb_m * 1000, 16, 60));
+  }
+
+  // Vertical levels from vertical_levels_matrix if present
+  if (levels) {
+    if (typeof levels.frl_m === 'number') next.frlM = Number(levels.frl_m.toFixed(3));
+    if (typeof levels.hfl_rl_m === 'number') next.hflM = Number(levels.hfl_rl_m.toFixed(3));
+    if (typeof levels.gl_m === 'number') next.bedLevelM = Number(levels.gl_m.toFixed(3));
+    if (typeof levels.scour_rl_m === 'number') next.scourLevelM = Number(levels.scour_rl_m.toFixed(3));
+    if (typeof levels.founding_toe_rl_m === 'number') next.foundingLevelM = Number(levels.founding_toe_rl_m.toFixed(3));
+  }
+
+  // Concrete & steel grades + title block
+  next.concreteGradeDeck = parseConcreteGrade(bs.concrete_grades, 'Deck', next.concreteGradeDeck);
+  next.concreteGradeSub = parseConcreteGrade(bs.concrete_grades, 'Sub', next.concreteGradeSub);
+  if (bs.rebar_grade) next.steelGradeRebar = bs.rebar_grade;
+  if (bs.structural_steel_grade) next.steelGradeGirder = bs.structural_steel_grade;
+  if (bs.seismic_zone) {
+    next.seismicZone = bs.seismic_zone.startsWith('ZONE') ? bs.seismic_zone : `ZONE-${bs.seismic_zone}`;
+  }
+  if (report.project_name) next.projectName = report.project_name.toUpperCase();
+
+  // Auto-size rebar from FEA section_steel_requirements[] & build live demands
+  const reqRows = (report.section_steel_requirements ?? []).filter(
+    (r) => r.span_index === undefined || r.span_index === spanIndex || r.span_index === spanIndex + 1
+  );
+  const demands: SteelAreaDemandMap = {};
+
+  const deckAst = maxReqFor(reqRows, (r) => /deck|slab/i.test(r.component), 'Ast_req');
+  if (deckAst) {
+    const pick = pickSlabSpacingForArea(deckAst, [10, 12, 16, 20]);
+    next.deckTopDia = pick.dia;
+    next.deckTopSpacing = pick.spacingMm;
+    next.deckBotDia = pick.dia;
+    next.deckBotSpacing = pick.spacingMm;
+    demands['csb-deck-top'] = {
+      id: 'csb-deck-top',
+      zone: 'Z1',
+      label: 'Deck Slab Top Trans. (Mark 1)',
+      component: 'RCC Deck Slab',
+      mode: 'spacing',
+      astReq: deckAst,
+      unit: 'mm²/m',
+      ircClause: 'IRC:112 Cl. 16.5',
+      diaKey: 'deckTopDia',
+      spacingKey: 'deckTopSpacing',
+    };
+    demands['csb-deck-bot'] = {
+      id: 'csb-deck-bot',
+      zone: 'Z2',
+      label: 'Deck Slab Bottom Trans. (Mark 2)',
+      component: 'RCC Deck Slab',
+      mode: 'spacing',
+      astReq: deckAst,
+      unit: 'mm²/m',
+      ircClause: 'IRC:112 Cl. 16.5',
+      diaKey: 'deckBotDia',
+      spacingKey: 'deckBotSpacing',
+    };
+  }
+
+  const pierAst = maxReqFor(reqRows, (r) => /pier/i.test(r.component), 'Ast_req');
+  if (pierAst) {
+    const pick = pickSlabSpacingForArea(pierAst, [16, 20, 25, 32]);
+    next.pierVertDia = pick.dia;
+    next.pierVertSpacing = pick.spacingMm;
+    demands['csb-pier-vert'] = {
+      id: 'csb-pier-vert',
+      zone: 'Z3',
+      label: 'Wall Pier Vertical Steel',
+      component: 'Wall Type Pier',
+      mode: 'spacing',
+      astReq: pierAst,
+      unit: 'mm²/m',
+      ircClause: 'IRC:112 Cl. 16.2',
+      diaKey: 'pierVertDia',
+      spacingKey: 'pierVertSpacing',
+    };
+  }
+
+  const abutAst = maxReqFor(reqRows, (r) => /abut/i.test(r.component), 'Ast_req');
+  if (abutAst) {
+    const pick = pickSlabSpacingForArea(abutAst, [16, 20, 25, 32]);
+    next.abutMainDia = pick.dia;
+    next.abutMainSpacing = pick.spacingMm;
+    demands['csb-abut-vert'] = {
+      id: 'csb-abut-vert',
+      zone: 'Z4',
+      label: 'Abutment Stem Vertical Steel',
+      component: 'Wall Type Abutment',
+      mode: 'spacing',
+      astReq: abutAst,
+      unit: 'mm²/m',
+      ircClause: 'IRC:112 Cl. 16.2',
+      diaKey: 'abutMainDia',
+      spacingKey: 'abutMainSpacing',
+    };
+  }
+
+  return { compositeVars: next, demands, warnings };
 }

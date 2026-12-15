@@ -5,6 +5,15 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BridgeSuiteCadSheet } from './components/cad/BridgeSuiteCadSheet';
+import { CompositeBridgeCadSheet } from './components/cad/CompositeBridgeCadSheet';
+import { CompositeBridgeControlPanel } from './components/controls/CompositeBridgeControlPanel';
+import {
+  COMPOSITE_SHEETS_CATALOG,
+  CompositeCommonVariables,
+  CompositeSheetId,
+  DEFAULT_COMPOSITE_SUITE,
+  generateCompositeSheetAutoLisp,
+} from './model/compositeBridgeSuite';
 import {
   BLUEPRINT_CAD_PALETTE,
   PAPER_CAD_PALETTE,
@@ -18,6 +27,7 @@ import { DeclarativeVariablePanel } from './components/controls/DeclarativeVaria
 import { SteelComplianceStrip } from './components/controls/SteelComplianceStrip';
 import {
   mapHandoverToBridgeSuite,
+  mapHandoverToCompositeSuite,
   mapHandoverToDeclarativeVars,
   ParsedHandoverSummary,
   parseAndValidateHandover,
@@ -81,6 +91,8 @@ type WorkspaceView = 'sheet' | 'templates' | 'expert' | 'bbs' | 'compare' | 'exp
 
 const STORAGE_KEY = 'girder_cad_parametric_v1';
 const SUITE_STORAGE_KEY = 'bridge_cad_suite_v1';
+const COMPOSITE_SUITE_STORAGE_KEY = 'bridge_cad_composite_suite_v1';
+const ACTIVE_COMPOSITE_SHEET_STORAGE_KEY = 'bridge_cad_active_composite_sheet_v1';
 const ACTIVE_SHEET_STORAGE_KEY = 'bridge_cad_active_sheet_v1';
 const ACTIVE_TEMPLATE_STORAGE_KEY = 'bridge_cad_active_template_v1';
 const DECLARATIVE_VALUES_STORAGE_KEY = 'bridge_cad_declarative_values_v1';
@@ -164,6 +176,33 @@ function loadInitialSuite(): BridgeProjectSuite {
     // Fallback cleanly to defaults
   }
   return DEFAULT_BRIDGE_SUITE;
+}
+
+function loadInitialCompositeSuite(): CompositeCommonVariables {
+  try {
+    const raw = localStorage.getItem(COMPOSITE_SUITE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CompositeCommonVariables>;
+      if (parsed && typeof parsed === 'object' && typeof parsed.spanLength === 'number') {
+        return { ...DEFAULT_COMPOSITE_SUITE, ...parsed };
+      }
+    }
+  } catch {
+    // Fallback cleanly to defaults
+  }
+  return DEFAULT_COMPOSITE_SUITE;
+}
+
+function loadInitialCompositeSheetId(): CompositeSheetId {
+  try {
+    const saved = localStorage.getItem(ACTIVE_COMPOSITE_SHEET_STORAGE_KEY) as CompositeSheetId | null;
+    if (saved && COMPOSITE_SHEETS_CATALOG.some((s) => s.id === saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore
+  }
+  return 'csb-gad';
 }
 
 function loadInitialSheetId(): BridgeSheetId {
@@ -254,6 +293,8 @@ export default function App() {
   const [params, setParams] = useState<GirderDrawingParams>(loadInitialParams);
   const [bridgeSuite, setBridgeSuite] = useState<BridgeProjectSuite>(loadInitialSuite);
   const [activeSheetId, setActiveSheetId] = useState<BridgeSheetId>(loadInitialSheetId);
+  const [compositeSuite, setCompositeSuite] = useState<CompositeCommonVariables>(loadInitialCompositeSuite);
+  const [activeCompositeSheetId, setActiveCompositeSheetId] = useState<CompositeSheetId>(loadInitialCompositeSheetId);
   const [activeTemplateId, setActiveTemplateId] =
     useState<ActiveBridgeTemplateId>(loadInitialTemplateId);
   const [customTemplates, setCustomTemplates] = useState<DeclarativeBridgeTemplate[]>([]);
@@ -296,9 +337,18 @@ export default function App() {
     [customTemplates]
   );
 
+  const isCompositeSuite = activeTemplateId === 'composite-steel-bridge';
+
+  const activeCompositeSheetMeta = useMemo(
+    () =>
+      COMPOSITE_SHEETS_CATALOG.find((s) => s.id === activeCompositeSheetId) ??
+      COMPOSITE_SHEETS_CATALOG[0],
+    [activeCompositeSheetId]
+  );
+
   const activeDeclarativeTemplate = useMemo(
     () =>
-      activeTemplateId === 'psc-l-girder'
+      activeTemplateId === 'psc-l-girder' || activeTemplateId === 'composite-steel-bridge'
         ? null
         : allDeclarativeTemplates.find((t) => t.id === activeTemplateId) ?? null,
     [activeTemplateId, allDeclarativeTemplates]
@@ -364,6 +414,22 @@ export default function App() {
       // Ignore
     }
   }, [activeSheetId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COMPOSITE_SUITE_STORAGE_KEY, JSON.stringify(compositeSuite));
+    } catch {
+      // Ignore
+    }
+  }, [compositeSuite]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_COMPOSITE_SHEET_STORAGE_KEY, activeCompositeSheetId);
+    } catch {
+      // Ignore
+    }
+  }, [activeCompositeSheetId]);
 
   useEffect(() => {
     try {
@@ -454,6 +520,7 @@ export default function App() {
   useEffect(() => {
     if (
       activeTemplateId !== 'psc-l-girder' &&
+      activeTemplateId !== 'composite-steel-bridge' &&
       !BUILTIN_DECLARATIVE_TEMPLATES.some((t) => t.id === activeTemplateId) &&
       !customTemplates.some((t) => t.id === activeTemplateId)
     ) {
@@ -629,7 +696,7 @@ export default function App() {
     const svgNode = svgRef.current;
     if (!svgNode) return lastSheetPngRef.current;
     try {
-      const useFixedIsoA1 = Boolean(activeDeclarativeTemplate || activeSheetId !== 'lg-reinf');
+      const useFixedIsoA1 = Boolean(activeDeclarativeTemplate || isCompositeSuite || activeSheetId !== 'lg-reinf');
       const sheetW = useFixedIsoA1 ? SUITE_SHEET_W : computeDynamicSheetLayout(params).sheetWidth;
       const sheetH = useFixedIsoA1 ? SUITE_SHEET_H : computeDynamicSheetLayout(params).sheetHeight;
       const clone = svgNode.cloneNode(true) as SVGSVGElement;
@@ -676,6 +743,35 @@ export default function App() {
     stayInPlace = false
   ) => {
     const resolvedTarget = targetId || activeTemplateId;
+    if (resolvedTarget === 'composite-steel-bridge') {
+      setCompositeSuite((prev) => {
+        const next = { ...prev };
+        const nextMap = next as unknown as Record<string, unknown>;
+        if (patch) {
+          for (const [key, val] of Object.entries(patch)) {
+            if (!Number.isFinite(val)) continue;
+            if (key in nextMap && typeof nextMap[key] === 'number') {
+              nextMap[key] = val;
+            }
+          }
+        }
+        if (textPatch) {
+          for (const [key, val] of Object.entries(textPatch)) {
+            if (key in nextMap && typeof nextMap[key] === 'string') {
+              nextMap[key] = val;
+            }
+          }
+        }
+        return next;
+      });
+      if (!stayInPlace) {
+        setActiveTemplateId('composite-steel-bridge');
+        setActiveView('sheet');
+        setVariablesOpen(true);
+      }
+      return;
+    }
+
     if (resolvedTarget === 'psc-l-girder') {
       let nextCommonSnapshot: CommonBridgeVariables | null = null;
       setBridgeSuite((prevSuite) => {
@@ -843,7 +939,7 @@ export default function App() {
       setActiveView('sheet');
       return;
     }
-    const useFixedIsoA1 = Boolean(activeDeclarativeTemplate || activeSheetId !== 'lg-reinf');
+    const useFixedIsoA1 = Boolean(activeDeclarativeTemplate || isCompositeSuite || activeSheetId !== 'lg-reinf');
     const sheetW = useFixedIsoA1 ? SUITE_SHEET_W : computeDynamicSheetLayout(params).sheetWidth;
     const sheetH = useFixedIsoA1 ? SUITE_SHEET_H : computeDynamicSheetLayout(params).sheetHeight;
     const clone = svgNode.cloneNode(true) as SVGSVGElement;
@@ -858,30 +954,36 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = activeDeclarativeTemplate
-      ? `${activeDeclarativeTemplate.id}-2D-Sheet.svg`
-      : activeSheetId !== 'lg-reinf'
-        ? `SH-${activeSheetMeta.sheetNumber}-${activeSheetId}-${bridgeSuite.common.expJointSpan}mm.svg`
-        : `RF-DETAILS-L-GIRDER-${metrics.fullGirderLength}mm.svg`;
+    a.download = isCompositeSuite
+      ? `SH-${activeCompositeSheetMeta.sheetNumber}-${activeCompositeSheetId}-${compositeSuite.spanLength}mm.svg`
+      : activeDeclarativeTemplate
+        ? `${activeDeclarativeTemplate.id}-2D-Sheet.svg`
+        : activeSheetId !== 'lg-reinf'
+          ? `SH-${activeSheetMeta.sheetNumber}-${activeSheetId}-${bridgeSuite.common.expJointSpan}mm.svg`
+          : `RF-DETAILS-L-GIRDER-${metrics.fullGirderLength}mm.svg`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const handleDownloadAutoLisp = () => {
-    const lispContent = activeDeclarativeTemplate
-      ? generateDeclarativeBridgeAutoLisp(activeDeclarativeTemplate, activeDeclarativeValues)
-      : activeSheetId !== 'lg-reinf'
-        ? generateBridgeSheetAutoLisp(bridgeSuite, activeSheetId, params.titleBlock)
-        : generateGirderAutoLisp(params);
+    const lispContent = isCompositeSuite
+      ? generateCompositeSheetAutoLisp(activeCompositeSheetId, compositeSuite)
+      : activeDeclarativeTemplate
+        ? generateDeclarativeBridgeAutoLisp(activeDeclarativeTemplate, activeDeclarativeValues)
+        : activeSheetId !== 'lg-reinf'
+          ? generateBridgeSheetAutoLisp(bridgeSuite, activeSheetId, params.titleBlock)
+          : generateGirderAutoLisp(params);
     const blob = new Blob([lispContent], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = activeDeclarativeTemplate
-      ? `${activeDeclarativeTemplate.id}.lsp`
-      : activeSheetId !== 'lg-reinf'
-        ? `${activeSheetId}-${bridgeSuite.common.expJointSpan}mm.lsp`
-        : `L-Girder-Reinf-${metrics.fullGirderLength}mm.lsp`;
+    a.download = isCompositeSuite
+      ? `${activeCompositeSheetMeta.lispCommand}-${compositeSuite.spanLength}mm.lsp`
+      : activeDeclarativeTemplate
+        ? `${activeDeclarativeTemplate.id}.lsp`
+        : activeSheetId !== 'lg-reinf'
+          ? `${activeSheetId}-${bridgeSuite.common.expJointSpan}mm.lsp`
+          : `L-Girder-Reinf-${metrics.fullGirderLength}mm.lsp`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -905,6 +1007,15 @@ export default function App() {
       const grp = summary.spanGroups[groupIdx] ?? summary.spanGroups[0];
       const spanIdx = grp?.primarySpanIndex ?? 0;
       const targetId = grp?.recommendedTemplateId;
+
+      if (targetId === 'composite-steel-bridge') {
+        const mapped = mapHandoverToCompositeSuite(summary.payload, spanIdx);
+        setActiveTemplateId('composite-steel-bridge');
+        setCompositeSuite(mapped.compositeVars);
+        setHandoverDemands(mapped.demands);
+        setActiveView('sheet');
+        return;
+      }
 
       if (targetId && targetId !== 'psc-l-girder') {
         const matchedTpl = [...BUILTIN_DECLARATIVE_TEMPLATES, ...customTemplates].find(
@@ -1011,16 +1122,20 @@ export default function App() {
 
   const liveComplianceResults = useMemo(() => {
     if (!importedHandover || Object.keys(handoverDemands).length === 0) return [];
-    const activeVars: Record<string, number> = activeDeclarativeTemplate
-      ? activeDeclarativeValues
-      : {
-          deckMainDia: bridgeSuite.deckSlab.bars[0]?.dia ?? 12,
-          deckMainSpacing: bridgeSuite.deckSlab.bars[0]?.spacingMm ?? 150,
-          stirrupDia: params.bars.d1.dia,
-          stirrupSpacing: params.bars.d1.spacing ?? 150,
-        };
+    const activeVars: Record<string, number> = isCompositeSuite
+      ? Object.fromEntries(
+          Object.entries(compositeSuite).filter(([, v]) => typeof v === 'number')
+        ) as Record<string, number>
+      : activeDeclarativeTemplate
+        ? activeDeclarativeValues
+        : {
+            deckMainDia: bridgeSuite.deckSlab.bars[0]?.dia ?? 12,
+            deckMainSpacing: bridgeSuite.deckSlab.bars[0]?.spacingMm ?? 150,
+            stirrupDia: params.bars.d1.dia,
+            stirrupSpacing: params.bars.d1.spacing ?? 150,
+          };
     return evaluateTemplateCompliance(activeVars, handoverDemands);
-  }, [importedHandover, handoverDemands, activeDeclarativeTemplate, activeDeclarativeValues, bridgeSuite, params]);
+  }, [importedHandover, handoverDemands, isCompositeSuite, compositeSuite, activeDeclarativeTemplate, activeDeclarativeValues, bridgeSuite, params]);
 
   const aiWorkspaceContext = useMemo(() => {
     const suiteVarSnapshot: Record<string, number> = {
@@ -1060,7 +1175,20 @@ export default function App() {
       suiteVarSnapshot[`${b.mark}CutLen`] = b.cutLengthMm;
     }
 
+    const compositeNumSnapshot: Record<string, number> = {};
+    for (const [k, v] of Object.entries(compositeSuite)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        compositeNumSnapshot[k] = v;
+      }
+    }
+
     const availableTemplatesSummary = [
+      {
+        id: 'composite-steel-bridge',
+        name: `Composite Steel Plate Girder Bridge (15-Sheet Set · Active: Sh-${activeCompositeSheetMeta.sheetNumber} ${activeCompositeSheetMeta.shortLabel})`,
+        bridgeType: 'Composite Steel Plate Girder Bridge (15 Sheets)',
+        variableKeys: Object.keys(compositeNumSnapshot),
+      },
       {
         id: 'psc-l-girder',
         name: `45.0m PSC I-Girder Bridge (10-Sheet Set · Active: Sh-${activeSheetMeta.sheetNumber} ${activeSheetMeta.shortLabel})`,
@@ -1075,32 +1203,46 @@ export default function App() {
       })),
     ];
 
-    const activeVariablesSnapshot: Record<string, number> = activeDeclarativeTemplate
-      ? activeDeclarativeValues
-      : suiteVarSnapshot;
+    const activeVariablesSnapshot: Record<string, number> = isCompositeSuite
+      ? compositeNumSnapshot
+      : activeDeclarativeTemplate
+        ? activeDeclarativeValues
+        : suiteVarSnapshot;
 
-    const activeTextSnapshot: Record<string, string> = activeDeclarativeTemplate
+    const activeTextSnapshot: Record<string, string> = isCompositeSuite
       ? {
-          drawingNo: activeDeclarativeTemplate.sheetMeta.drawingNo,
-          projectTitle: activeDeclarativeTemplate.sheetMeta.projectTitle,
-          concreteGrade: activeDeclarativeTemplate.sheetMeta.concreteGrade,
-          steelGrade: activeDeclarativeTemplate.sheetMeta.steelGrade,
+          activeSheet: `Sh-${activeCompositeSheetMeta.sheetNumber} ${activeCompositeSheetMeta.title}`,
+          concreteGradeDeck: compositeSuite.concreteGradeDeck,
+          concreteGradeSub: compositeSuite.concreteGradeSub,
+          steelGradeRebar: compositeSuite.steelGradeRebar,
+          steelGradeGirder: compositeSuite.steelGradeGirder,
+          seismicZone: compositeSuite.seismicZone,
+          projectName: compositeSuite.projectName,
         }
-      : {
-          activeSheet: `Sh-${activeSheetMeta.sheetNumber} ${activeSheetMeta.title}`,
-          concreteGradePrecast: bridgeSuite.common.concreteGradePrecast,
-          concreteGradeCastInSitu: bridgeSuite.common.concreteGradeCastInSitu,
-          steelGrade: bridgeSuite.common.steelGrade,
-          cableType: bridgeSuite.common.cableType,
-          seismicZone: bridgeSuite.common.seismicZone,
-          drawingNo: params.titleBlock.drawingNo,
-        };
+      : activeDeclarativeTemplate
+        ? {
+            drawingNo: activeDeclarativeTemplate.sheetMeta.drawingNo,
+            projectTitle: activeDeclarativeTemplate.sheetMeta.projectTitle,
+            concreteGrade: activeDeclarativeTemplate.sheetMeta.concreteGrade,
+            steelGrade: activeDeclarativeTemplate.sheetMeta.steelGrade,
+          }
+        : {
+            activeSheet: `Sh-${activeSheetMeta.sheetNumber} ${activeSheetMeta.title}`,
+            concreteGradePrecast: bridgeSuite.common.concreteGradePrecast,
+            concreteGradeCastInSitu: bridgeSuite.common.concreteGradeCastInSitu,
+            steelGrade: bridgeSuite.common.steelGrade,
+            cableType: bridgeSuite.common.cableType,
+            seismicZone: bridgeSuite.common.seismicZone,
+            drawingNo: params.titleBlock.drawingNo,
+          };
 
     return {
       activeTemplateId,
-      activeTemplateName: activeDeclarativeTemplate
-        ? activeDeclarativeTemplate.name
-        : `45.0m PSC I-Girder Bridge · Sh-${activeSheetMeta.sheetNumber} ${activeSheetMeta.shortLabel}`,
+      activeTemplateName: isCompositeSuite
+        ? `Composite Steel Plate Girder Bridge · Sh-${activeCompositeSheetMeta.sheetNumber} ${activeCompositeSheetMeta.shortLabel}`
+        : activeDeclarativeTemplate
+          ? activeDeclarativeTemplate.name
+          : `45.0m PSC I-Girder Bridge · Sh-${activeSheetMeta.sheetNumber} ${activeSheetMeta.shortLabel}`,
       availableTemplatesSummary,
       activeVariablesSnapshot,
       activeTextSnapshot,
@@ -1119,6 +1261,9 @@ export default function App() {
     };
   }, [
     activeTemplateId,
+    isCompositeSuite,
+    compositeSuite,
+    activeCompositeSheetMeta,
     activeSheetId,
     activeSheetMeta,
     activeDeclarativeTemplate,
@@ -1260,7 +1405,7 @@ export default function App() {
         activeSpanGroupIdx={activeSpanGroupIdx}
         onSelectSpanGroup={handleSelectSpanGroup}
         complianceResults={liveComplianceResults}
-        refPdfPath={activeDeclarativeTemplate?.refPdfPath}
+        refPdfPath={isCompositeSuite ? activeCompositeSheetMeta.refPdfPath : activeDeclarativeTemplate?.refPdfPath}
         onClearHandover={() => {
           setImportedHandover(null);
           setHandoverDemands({});
@@ -1314,7 +1459,12 @@ export default function App() {
         {/* Collapsible Left Sidebar: Parametric Variable Editor */}
         {variablesOpen && (activeView === 'sheet' || activeView === 'compare') && (
           <div className="shrink-0 flex flex-col min-h-0">
-            {activeDeclarativeTemplate ? (
+            {isCompositeSuite ? (
+              <CompositeBridgeControlPanel
+                vars={compositeSuite}
+                onChange={setCompositeSuite}
+              />
+            ) : activeDeclarativeTemplate ? (
               <DeclarativeVariablePanel
                 template={activeDeclarativeTemplate}
                 values={activeDeclarativeValues}
@@ -1374,6 +1524,9 @@ export default function App() {
                 }}
                 className="px-2 py-1 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-slate-900"
               >
+                <option value="composite-steel-bridge">
+                  Composite Steel Plate Girder Bridge (15-Sheet Complete Set)
+                </option>
                 <option value="psc-l-girder">
                   45.0m PSC I-Girder Bridge (10-Sheet Complete Set)
                 </option>
@@ -1408,7 +1561,7 @@ export default function App() {
               )}
             </div>
 
-            {!activeDeclarativeTemplate && (
+            {!activeDeclarativeTemplate && !isCompositeSuite && (
               <button
                 type="button"
                 onClick={() => setActiveView((v) => (v === 'compare' ? 'sheet' : 'compare'))}
@@ -1419,14 +1572,35 @@ export default function App() {
             )}
           </div>
 
-          {/* Unified 10-Sheet Switcher Strip (All 10 PDFs inside 1 shared-variable template) */}
+          {/* Unified Sheet Switcher Strip (15 Composite Sheets or 10 PSC Sheets) */}
           {showSheetSwitcher && (
             <div
               role="tablist"
               aria-label="Bridge drawing sheets"
               className="no-print flex items-center gap-1 px-2 py-1 bg-white border border-slate-200 rounded-md overflow-x-auto shrink-0"
             >
-              {BRIDGE_SHEETS_CATALOG.map((sh) => {
+              {isCompositeSuite
+                ? COMPOSITE_SHEETS_CATALOG.map((sh) => {
+                    const isActive = sh.id === activeCompositeSheetId;
+                    return (
+                      <button
+                        key={sh.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => setActiveCompositeSheetId(sh.id)}
+                        className={`px-2.5 py-1 text-[11.5px] font-medium rounded border transition-colors whitespace-nowrap shrink-0 ${
+                          isActive
+                            ? 'bg-slate-900 text-white border-slate-900 font-semibold'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <span className="font-mono mr-1 opacity-75">{sh.sheetNumber}</span>
+                        {sh.shortLabel}
+                      </button>
+                    );
+                  })
+                : BRIDGE_SHEETS_CATALOG.map((sh) => {
                 const isActive = sh.id === activeSheetId;
                 return (
                   <button
@@ -1456,7 +1630,21 @@ export default function App() {
           {/* Active Workspace Body */}
           <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 overflow-hidden">
             {activeView === 'sheet' &&
-              (activeDeclarativeTemplate ? (
+              (isCompositeSuite ? (
+                <CompositeBridgeCadSheet
+                  svgRef={svgRef}
+                  sheetId={activeCompositeSheetId}
+                  vars={compositeSuite}
+                  cadTheme={cadTheme}
+                  onToggleCadTheme={() =>
+                    setCadTheme((t) => (t === 'paper' ? 'blueprint' : 'paper'))
+                  }
+                  showDimensions={showDimensions}
+                  onToggleDimensions={() => setShowDimensions((d) => !d)}
+                  variablesOpen={variablesOpen}
+                  onToggleVariables={() => setVariablesOpen((o) => !o)}
+                />
+              ) : activeDeclarativeTemplate ? (
                 <DeclarativeBridgeCadSheet
                   svgRef={svgRef}
                   template={activeDeclarativeTemplate}
@@ -1522,11 +1710,17 @@ export default function App() {
               <TemplatesLibraryView
                 activeTemplateId={activeTemplateId}
                 activeSheetId={activeSheetId}
+                activeCompositeSheetId={activeCompositeSheetId}
                 builtinDeclarativeTemplates={BUILTIN_DECLARATIVE_TEMPLATES}
                 customTemplates={customTemplates}
                 onSelectTemplate={(id, sheetId) => {
                   setActiveTemplateId(id);
                   if (sheetId) setActiveSheetId(sheetId);
+                  setActiveView('sheet');
+                }}
+                onSelectCompositeSheet={(sheetId) => {
+                  setActiveTemplateId('composite-steel-bridge');
+                  setActiveCompositeSheetId(sheetId);
                   setActiveView('sheet');
                 }}
                 onDeleteCustomTemplate={handleDeleteCustomTemplate}
@@ -1613,6 +1807,7 @@ export default function App() {
 
             {/* Side-by-Side Preview Crop vs Provided PDF Crop & Message Box (Sh-04 L-Girder Reinf) */}
             {!activeDeclarativeTemplate &&
+              !isCompositeSuite &&
               activeSheetId === 'lg-reinf' &&
               comparePanelOpen &&
               (activeView === 'sheet' || activeView === 'compare') && (
