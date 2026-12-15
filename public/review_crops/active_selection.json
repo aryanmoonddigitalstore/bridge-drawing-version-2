@@ -1,0 +1,40 @@
+{
+  "updatedAt": "2026-12-14T15:35:24.759Z",
+  "regionId": "elevation",
+  "regionLabel": "Multi-View Sheet Selection",
+  "svgRect": {
+    "x": 984.2496371552975,
+    "y": 134.42670537010167,
+    "w": 481.49201741654576,
+    "h": 606.1422351233673
+  },
+  "pdfRect": {
+    "x": 2121.164721505314,
+    "y": 162.2416145239588,
+    "w": 1025.1405448819696,
+    "h": 1290.5322595468451
+  },
+  "pdfAlign": {
+    "dx": 0,
+    "dy": 0,
+    "scale": 1
+  },
+  "detectedBars": [
+    "d3",
+    "e3",
+    "c1",
+    "h1",
+    "i1",
+    "a3",
+    "k1a",
+    "g1",
+    "b1",
+    "d2"
+  ],
+  "message": "",
+  "files": {
+    "previewPath": "/public/review_crops/active_preview.png",
+    "pdfPath": "/public/review_crops/active_pdf.png",
+    "comparisonPath": "/public/review_crops/active_comparison.png"
+  }
+}

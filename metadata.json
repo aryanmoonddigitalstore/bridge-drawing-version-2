@@ -1,0 +1,6 @@
+{
+  "name": "Parametric L-Girder Rebar CAD Studio",
+  "description": "Interactive parametric structural engineering CAD generator for PSC L-Girder reinforcement drawings, cross-sections, bar schedules, and live BBS takeoff.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
