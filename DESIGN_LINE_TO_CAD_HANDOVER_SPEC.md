@@ -1,0 +1,401 @@
+# Design Line Smart Bridge (`v2`) → CAD Drawing Studio (`bridge-drawing-version-2`)
+## Complete Master Architecture, Data Handover Contract & AI Agent Implementation Blueprint
+
+> **Purpose of This Document (For AI Agents & Developers):**
+> Read this file completely before building or modifying `bridge-drawing-version-2` (or the handover export in `design-line-smart-bridge-v2`). It defines the **exact two-app ecosystem architecture**, the **100% real JSON handover contract** produced by `design-line-smart-bridge-v2`, the **field-by-field variable mapping** into `bridge-drawing-version-2`, the **rebar auto-sizing & `Ast_prov >= Ast_req` verification engine**, and the **multi-bridge / mixed-span scaling roadmap**.
+
+---
+
+## 1. Strategic Ecosystem Architecture (Why Two Connected Apps — NOT One Monolith)
+
+We intentionally maintain **two specialized, loosely coupled repositories** connected by a strict, versioned **JSON Handover Contract** (mirroring real-world bridge engineering workflows like *MIDAS Civil / STAAD → RCDC / Tekla / AutoCAD*):
+
+| App | Repository | Tech Stack | Core Ownership (Single Responsibility) | What It Must NEVER Do |
+|---|---|---|---|---|
+| **App 1: Design, 3D & FEA Engine** | `aryanmoonddigitalstore/design-line-smart-bridge-v2` (Local port `8770`) | Python FastAPI, NumPy/SciPy 3D Matrix FEA, Live MIDAS Civil NX API, Three.js WebGL | Hydraulics & Scour (`IRC:78`), 1:1 3D Concrete & Structural Steel Modeling, **With-MIDAS & Without-MIDAS 3D Matrix FEA**, 12-segment non-uniform meshing, Moving Loads (`IRC:6`), Modal Seismic, Complete `IRC:112/22/24/78/83` Checks, Support/Bearing Reactions, **2D Steel-Zone Diagrams (`Z1–Z5`)**, and **Exact Required Steel Cross-Sectional Areas (`Ast_req`, `Asv/s`, `Ap_req`, `A_steel`)**. | Must **NEVER** invent rebar bar diameters/spacings (`e.g. 6-Ø16`), generate 3D/2D rebar cages, or produce AutoCAD GFC/LSP drawing sheets. |
+| **App 2: Parametric CAD Drawing Studio** | `aryanmoonddigitalstore/bridge-drawing-version-2` (Local port `3000`) | React 19, TypeScript, Vite 8, Express (`server.ts`), Gemini / DeepSeek AI | **Submission-Grade 2D CAD Sheets** (Multi-view ISO A1 SVG), **Parametric Variable Engine** (`CommonBridgeVariables` + `DeclarativeBridgeTemplate`), **Rebar Diameter / Spacing / Curtailment Detailing**, **Live `Ast_prov >= Ast_req` Compliance Check**, **Live BBS Takeoff (`IS:2502`)**, **Native AutoCAD `.LSP` / `.DXF` Export**, **Visual PDF Reference Crop-Compare**, and **AI Template Synthesis (`BridgeExpertStudioView`)**. | Must **NEVER** duplicate full 3D FEA solvers, hydrology/scour calculations, or MIDAS Civil NX API calls — it trusts App 1's solved geometry, reactions, and required steel areas. |
+
+### Why We Do NOT Merge Into One Monolith
+1. **Different runtime stacks:** App 1 is Python/SciPy/FastAPI; App 2 is Node/Express/React/TypeScript.
+2. **Zero regression blast radius:** Iterating on CAD SVG sheet layouts, AutoLISP syntax, or adding new bridge drawing templates will never risk breaking 3D WebGL geometry, MIDAS Civil NX builders, or FEA equilibrium.
+3. **One-suite user experience without code coupling:** App 1 provides a one-click **`📐 Download Handover JSON` / `Send to CAD Studio`** action, and App 2 provides **`📥 Import from Design Line FEA`** (file upload OR direct HTTP POST to `http://127.0.0.1:3000/api/handover/import`). For cloud deployment, a reverse proxy / Cloudflare route serves `/` (App 1) and `/cad/` (App 2) seamlessly under one domain.
+
+---
+
+## 2. End-to-End User & AI Workflow
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│  APP 1: design-line-smart-bridge-v2 (Python FastAPI + 3D FEA + MIDAS NX)  │
+│  1. Engineer configures single-span, multi-span, or 2-type mixed bridge    │
+│     (e.g. Span 1 = 20m RCC T-Beam + Span 2 = 35m Steel Plate Girder, or    │
+│     45m PSC I-Girder).                                                     │
+│  2. App 1 verifies Concrete 3D + Structural Steel 3D, runs 3D Matrix FEA   │
+│     (Without MIDAS) OR Live MIDAS Civil NX (With MIDAS), checks all IRC    │
+│     codes, and outputs exact required steel cross-sectional areas (mm²,    │
+│     mm²/m) mapped to labeled 2D cross-section zones (Z1–Z5).               │
+│  3. Exports: POST /api/midas/steel-report/json                             │
+│     -> schema_version: "design-line-smart-bridge-v7.0-external-drawing-    │
+│        handover"                                                           │
+└──────────────────────────────────┬─────────────────────────────────────────┘
+                                   │  Handover JSON (File Download or Direct POST)
+                                   ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│  APP 2: bridge-drawing-version-2 (React + TS + AutoLISP + AI Studio)       │
+│  4. User imports Handover JSON into CAD Drawing Studio.                    │
+│  5. Template Resolution (User OR AI):                                      │
+│     - Reads `bridge_summary.span_types[]` (1 type or 2+ mixed types!).     │
+│     - Auto-selects matching parametric bridge template(s) in library       │
+│       (currently `psc-l-girder` 10-sheet set; more bridge & substructure   │
+│       templates to be added incrementally).                                │
+│     - If a bridge/component template does not exist yet, User or AI        │
+│       selects the closest template OR opens `BridgeExpertStudioView` with  │
+│       the Handover JSON pre-loaded to synthesize a new                     │
+│       `DeclarativeBridgeTemplate`.                                         │
+│  6. Auto-Population of ALL Variables (Zero Manual Re-Typing):              │
+│     - Concrete/Steel dimensions (m -> mm) -> `CommonBridgeVariables` &     │
+│       `BridgeVariableValues`.                                              │
+│     - Support Bearing Reactions -> Sheet 10 (`BearingForceParams` SLS/ULS).│
+│     - Required Steel Areas (`Ast_req`, `Asv/s`, `Ap_req`, `Z1–Z5`) ->      │
+│       Auto-Bar-Sizer chooses practical Indian bar diameters & spacings     │
+│       (Fe500D: Ø10/12/16/20/25/28/32 mm; 1860 MPa strands) so that         │
+│       `Ast_prov >= Ast_req` and `Asv/s_prov >= Asv/s_req` at every zone!   │
+│  7. Engineer Fine-Tunes & Exports Production Drawings:                     │
+│     - Engineer can adjust any bar diameter, count, or spacing interactively│
+│       while a Live Structural Compliance Bar verifies `Ast_prov >= Ast_req`│
+│       in real time (red warning if under-reinforced!).                     │
+│     - Generates ISO A1 SVG sheets, Live BBS Takeoff (kg/MT), and native    │
+│       AutoCAD `.LSP` (AutoLISP) scripts ready for AutoCAD / GFC release.   │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 3. Exact Handover JSON Structure Exported by `design-line-smart-bridge-v2` (`v7.4.0`)
+
+Endpoint in App 1: **`POST /api/midas/steel-report/json`**
+
+Top-level JSON envelope:
+```json
+{
+  "schema_version": "design-line-smart-bridge-v7.0-external-drawing-handover",
+  "steel_requirement_report": { ... },
+  "geometry_3d": { ... }
+}
+```
+
+### 3.1 `steel_requirement_report` — Exact Keys & Semantics
+
+| Path | Type | Exact Meaning & How App 2 Uses It |
+|---|---|---|
+| `engine_mode` | `"standalone_irc_fea" \| "live_midas_civil_nx"` | Stamp on drawing General Notes / Title Block (`Designed via 3D Matrix FEA` or `MIDAS Civil NX Verified`). |
+| `project_name` | `string` | Auto-fill `TitleBlockConfig.projectName`. |
+| `all_pass` / `worst_dc` | `boolean` / `number` | Display import status banner in App 2 (warn if `all_pass === false`). |
+| `bridge_summary.bridge_type` | `string` | e.g. `"PSCI"`, `"TBEAM"`, `"MIXED 2-TYPE (TBEAM + SPLATE)"`, `"BOX CULVERT (2-CELL)"`. |
+| `bridge_summary.is_mixed_bridge` | `boolean` | `true` when 2+ distinct superstructure types exist across spans. Triggers **Mixed-Span Drawing Pack Mode**! |
+| `bridge_summary.is_heterogeneous_bridge` | `boolean` | `true` when span lengths, girder depths, or girder counts differ across spans. |
+| `bridge_summary.is_continuous` | `boolean` | `true` = continuous over interior piers (requires top hogging steel over pier); `false` = simply supported with expansion joints & twin bearings. |
+| `bridge_summary.num_spans` | `number` | Number of spans (`1, 2, 3, ...`). |
+| `bridge_summary.span_lengths_m` | `number[]` | Exact C/C span lengths in metres, e.g. `[20.0, 35.0]` or `[45.0]`. |
+| `bridge_summary.span_types` | `string[]` | Per-span bridge type codes (uppercase): `"SLAB"`, `"TBEAM"`, `"PSCI"`, `"BOX"`, `"BOXB"`, `"SPLATE"`, `"SBOX"`, `"TRUSS"`, `"ARCH"`, `"CS"`, `"EXTRA"`, `"SUSP"`. |
+| `bridge_summary.total_length_m` | `number` | Total bridge length (m). |
+| `bridge_summary.overall_width_m` | `number` | Total deck width `W` (m) → `deckWidth = round(W * 1000)` mm. |
+| `bridge_summary.carriageway_m` | `number` | Clear carriageway `Wc` (m) → `carriagewayWidth = round(Wc * 1000)` mm. |
+| `bridge_summary.skew_deg` | `number` | Skew angle in degrees (`0..45°`). |
+| `bridge_summary.concrete_grades` | `string` | e.g. `"Super M45 / Deck M35 / Sub M35"`. |
+| `bridge_summary.rebar_grade` | `string` | `"Fe500D"` or `"Fe550D"` → `CommonBridgeVariables.steelGrade`. |
+| `bridge_summary.structural_steel_grade` | `string` | `"E250"`, `"E350"`, `"E410"`, `"E450"`. |
+| `bridge_summary.seismic_zone` | `string` | `"II"`, `"III"`, `"IV"`, `"V"` → `CommonBridgeVariables.seismicZone = "ZONE-" + val`. |
+| `bridge_summary.soil_sbc_kpa` | `number` | Safe Bearing Capacity (kPa) for foundation General Notes. |
+| `vertical_levels_matrix[]` | `Array<object>` | Per-support (`A1`, `P1..Pn`, `A2`) RLs in metres: `chainage_m`, `frl_m`, `soffit_rl_m`, `bearing_seat_rl_m`, `gl_m`, `hfl_rl_m`, `scour_rl_m`, `fnd_top_rl_m`, `founding_toe_rl_m`, `freeboard_m`. Essential for GAD & Substructure Elevation Sheets! |
+| `component_dimensions_3d[]` | `Array<object>` | Human-readable exact mm & m dimension register for all 3D components (`group`, `component`, `dimensions`, `material`, `notes`). |
+| `bearing_reactions[]` | `Array<object>` | **Directly populates Sheet 10 (`BearingForceParams`)!** Per support line (`A1`, `P1 Left Seat`, `P1 Right Seat`, `A2`): `support`, `span_side`, `bridge_type`, `num_bearings`, `Fz_DL_kN`, `Fz_SIDL_kN`, `Fz_LL_kN`, `Fz_ULS_max_kN`, `Fz_ULS_min_kN`, `Fx_long_kN`, `Fy_trans_kN`, `total_line_ULS_kN`, `uplift_check`. |
+| `substructure_reactions[]` | `Array<object>` | Per support (`A1`, `P1..Pn`, `A2`): `foundation_type` (`PILE`/`OPEN`/`RAFT`/`WELL`), `Fz_ULS_kN`, `Fx_ULS_kN`, `Fy_ULS_kN`, `My_base_kNm`, `Mx_base_kNm`, `foundation_reaction_summary`, `dc`, `status`. |
+| `fea_3d_results.segment_mesh_audit` | `object` | Exact FEA mesh audit: `longitudinal_stations_norm` (12 non-uniform stations), `twin_bearing_ecc_m`, `spans[]`, `substructure[]` (4-seg shafts, 6-seg piles, `unconfined_scour_m`, `embedded_soil_m`). |
+| `fea_3d_results.transition_pier_audit[]` | `Array<object>` | Per interior pier `P1..Pn`: `pier_name`, `is_transition`, `is_continuous`, `left_type`, `right_type`, `e_pier_m`, `step_drop_mm`, `is_stepped_cap`, `R_left_uls_kN`, `R_right_uls_kN`, `M_unbal_uls_kNm`, `brg_left`, `brg_right`, `joint_thermal_total_mm`. **Drives Stepped Transition Pier Cap drawings!** |
+| `component_steel_zone_guides[]` | `Array<object>` | **PRIMARY STEEL AREA CONTRACT (K-270)!** One entry per unique structural part (`super_span_1_tbeam`, `super_span_2_splate`, `super_span_1_psci`, `rcc_deck_slab`, `cross_girder_diaphragm`, `pier_cap`, `pier_shaft`, `abutment_stem`, `foundation_cap_footing`, `bored_pile_shaft`, `box_culvert_frame`). Each contains `zones[]` (`zone: "Z1".."Z5"`, `location`, `area_required`, `area_min`, `plain_english`, `irc_clause`). |
+| `section_steel_requirements[]` | `Array<object>` | **Station-by-Station Numeric Array** (best for programmatic Auto-Bar-Sizing!). Each row has: `span_index`, `component`, `station` (`Left Support (0.0L)`, `Quarter Span (0.25L)`, `Mid-Span (0.50L)`, `3/4 Span (0.75L)`, `Right Support (1.0L)`, etc.), `x_m`, `material_type` (`"RCC"`, `"PSC"`, `"Structural Steel"`), `Mu_kNm`, `Vu_kN`, `Tu_kNm`, `Pu_kN`, `Ast_req` (`number`), `Asc_req` (`number`), `Ast_min` (`number`), `Ast_unit` (`"mm²/girder"`, `"mm²/m"`, `"mm²/col"`, `"mm²/pile"`, `"mm²"`), `Asv_s_req_mm2_m` (`number`), `pt_strands` (`string \| null`), `dc`, `status`. |
+
+---
+
+### 3.2 `geometry_3d` — Exact Numeric 3D Dimensions (All Units in Metres — Multiply by `1000` for CAD `mm`)
+
+```json
+{
+  "deck": {
+    "overall_width_m": 8.5,
+    "skew_support_width_m": 8.5,
+    "carriageway_width_m": 7.5,
+    "lanes": 2,
+    "footpath_count": 0,
+    "footpath_width_m": 1.5,
+    "crash_barrier_w_m": 0.5,
+    "crash_barrier_h_m": 1.075,
+    "slab_thk_m": 0.22,
+    "wearing_coat_m": 0.065,
+    "D_super_m": 1.715
+  },
+  "spans": [
+    {
+      "type": "tbeam",
+      "L_c2c_m": 20.0,
+      "x_brg_start_m": 0.0,
+      "x_brg_end_m": 19.55,
+      "L_eff_brg_m": 19.55,
+      "x_girder_start_m": -0.45,
+      "x_girder_end_m": 19.975,
+      "L_girder_m": 20.425,
+      "frl_start_m": 109.5,
+      "frl_end_m": 109.5,
+      "D_total_m": 1.715,
+      "ds_m": 0.22,
+      "nG": 4,
+      "sp": 2.1,
+      "girder_y_m": [-3.15, -1.05, 1.05, 3.15],
+      "bearing_y_m": [-3.15, -1.05, 1.05, 3.15],
+      "bw_m": 0.4,
+      "bulb_w_m": 0.55,
+      "bulb_h_m": 0.25,
+      "bulb_splay_h_m": 0.15,
+      "brg_type": "elastomeric",
+      "brg_h_m": 0.12,
+      "n_int_diaph": 3
+    }
+  ],
+  "tbeam_girder": {
+    "num_girders": 4,
+    "girder_spacing_m": 2.1,
+    "cantilever_overhang_m": 1.1,
+    "web_bw_m": 0.4,
+    "bulb_w_m": 0.55,
+    "bulb_h_m": 0.25,
+    "bulb_splay_h_m": 0.15,
+    "haunch_w_m": 0.2,
+    "haunch_h_m": 0.1,
+    "end_xg_bw_m": 0.3,
+    "int_xg_bw_m": 0.25
+  },
+  "steel_spec": {
+    "bft_m": 0.47, "tft_m": 0.024, "bfb_m": 0.7, "tfb_m": 0.016, "tw_m": 0.012, "hw_m": 1.825
+  },
+  "psc_box_spec": {
+    "w_top_box_m": 6.0, "w_bot_box_m": 4.2, "top_slab_m": 0.25, "bot_slab_m": 0.28, "web_thk_m": 0.38, "webs": 2
+  },
+  "box_culvert_spec": {
+    "n_cells": 2, "Lc_m": 5.0, "Hc_m": 3.0, "ts_m": 0.45, "tb_m": 0.5, "tw_m": 0.4, "cover_m": 0.5
+  },
+  "bearings": {
+    "type": "elastomeric",
+    "brg_w_m": 0.5, "brg_l_m": 0.4, "brg_h_m": 0.12,
+    "ped_w_m": 0.9, "ped_l_m": 0.8, "ped_h_m": 0.25,
+    "pier_twin_offset_m": 0.45, "ej_gap_m": 0.05
+  },
+  "piers": [
+    {
+      "name": "P1", "pier_type": "multi", "n_cols": 2, "col_dia_m": 1.2,
+      "shaft_h_m": 6.4, "cap_w_long_m": 2.2, "cap_l_trans_m": 8.5, "cap_h_m": 1.4,
+      "is_transition_pier": true, "is_stepped_cap": true, "cap_step_m": 0.46,
+      "z_cap_top_left_m": 107.4, "z_cap_top_right_m": 106.94,
+      "foundation": {
+        "kind": "pile", "Dp": 1.2, "n_long": 2, "n_trans": 3, "n_total": 6,
+        "pitch_long_m": 3.6, "pitch_trans_m": 3.6, "ovh_min_m": 0.15,
+        "cap_w_long_m": 5.1, "cap_l_trans_m": 8.7, "cap_h_m": 1.8, "pile_len_m": 18.0, "embed_m": 0.075
+      }
+    }
+  ],
+  "abutments": [
+    {
+      "name": "A1", "abutment_type": "wall", "stem_thk_m": 0.95, "stem_h_m": 5.2,
+      "seat_width_trans_m": 8.5, "cap_h_m": 0.88, "dirt_wall_thk_m": 0.35, "dirt_wall_h_m": 1.85,
+      "return_wall_len_m": 3.8, "approach_slab_len_m": 3.5, "approach_slab_thk_m": 0.3,
+      "foundation": { "kind": "pile", "Dp": 1.0, "n_long": 2, "n_trans": 3, "cap_h_m": 1.5, "pile_len_m": 15.0 }
+    }
+  ],
+  "hydraulics_site": {
+    "is_river": true, "hfl_rl_m": 104.0, "design_hfl_rl_m": 104.4, "lwl_rl_m": 101.0,
+    "deepest_bed_rl_m": 101.5, "pier_scour_rl_m": 98.0, "abut_scour_rl_m": 99.8
+  }
+}
+```
+
+---
+
+## 4. Exact Field-by-Field Mapping Into `bridge-drawing-version-2`
+
+### 4.1 Mapping to `CommonBridgeVariables` (`src/model/bridgeSuiteParams.ts`) — For the Existing 10-Sheet PSC I-Girder Set (`psc-l-girder`)
+
+Let `sp = geometry_3d.spans[spanIdx]` (fallback to `bridge_summary`), `dk = geometry_3d.deck`, `tg = geometry_3d.tbeam_girder`, `brg = geometry_3d.bearings`, `bs = steel_requirement_report.bridge_summary`:
+
+| `CommonBridgeVariables` Key (mm) | Exact Conversion Formula From Handover JSON |
+|---|---|
+| `expJointSpan` | `Math.round((sp.L_c2c_m ?? bs.span_lengths_m[spanIdx]) * 1000)` |
+| `effectiveSpan` | `Math.round((sp.L_eff_brg_m ?? (sp.L_c2c_m - 1.0)) * 1000)` |
+| `girderLength` | `Math.round((sp.L_girder_m ?? (sp.L_c2c_m - 0.05)) * 1000)` |
+| `bearingToExpJoint` | `Math.round(((sp.L_c2c_m - sp.L_eff_brg_m) / 2) * 1000)` (clamped `400..1000 mm`) |
+| `bearingToGirderEnd` | `Math.round(((sp.L_girder_m - sp.L_eff_brg_m) / 2) * 1000)` (clamped `300..750 mm`) |
+| `expJointGap` | `Math.round((brg.ej_gap_m ?? 0.05) * 1000)` |
+| `endBlockLength` | `Math.round(Math.max(1500, Math.min(3000, 0.05 * sp.L_c2c_m * 1000)))` *(matches App 1's `0.05L` End-Block FEA segment!)* |
+| `flareLength` | `Math.round(Math.max(1200, Math.min(2500, 0.05 * sp.L_c2c_m * 1000)))` *(matches App 1's `0.05L–0.10L` shear transition!)* |
+| `endCrossGirderThick` | `Math.round((tg.end_xg_bw_m ?? 0.35) * 1000)` |
+| `intCrossGirderThick` | `Math.round((tg.int_xg_bw_m ?? 0.30) * 1000)` |
+| `deckWidth` | `Math.round((dk.overall_width_m ?? bs.overall_width_m) * 1000)` |
+| `carriagewayWidth` | `Math.round((dk.carriageway_width_m ?? bs.carriageway_m) * 1000)` |
+| `crashBarrierWidth` | `Math.round((dk.crash_barrier_w_m ?? 0.50) * 1000)` |
+| `numGirders` | `sp.nG ?? tg.num_girders ?? 3` |
+| `girderSpacing` | `Math.round((sp.sp ?? tg.girder_spacing_m ?? 2.8) * 1000)` |
+| `deckSlabThickness` | `Math.round((sp.ds_m ?? dk.slab_thk_m ?? 0.225) * 1000)` |
+| `wearingCoatThickness` | `Math.round((dk.wearing_coat_m ?? 0.065) * 1000)` |
+| `girderDepth` | `Math.round(((sp.D_total_m ?? dk.D_super_m) - (sp.ds_m ?? dk.slab_thk_m ?? 0.22)) * 1000)` *(Precast girder height below deck slab)* |
+| `webThickness` | `Math.round((sp.bw_m ?? tg.web_bw_m ?? 0.30) * 1000)` |
+| `bottomFlangeWidth` | `Math.round((sp.bulb_w_m ?? tg.bulb_w_m ?? 0.75) * 1000)` |
+| `bottomFlangeEdgeDepth` | `Math.round((sp.bulb_h_m ?? tg.bulb_h_m ?? 0.25) * 1000)` |
+| `bottomFlangeHaunchDepth` | `Math.round((sp.bulb_splay_h_m ?? tg.bulb_splay_h_m ?? 0.20) * 1000)` |
+| `endBlockWidth` | `Math.round((sp.bulb_w_m ?? tg.bulb_w_m ?? 0.80) * 1000)` |
+| `concreteGradePrecast` | Parse `Super Mxx` from `bs.concrete_grades` (e.g. `"M45"`) |
+| `concreteGradeCastInSitu` | Parse `Deck Mxx` from `bs.concrete_grades` (e.g. `"M35"`) |
+| `concreteGradePedestal` | Parse `Sub Mxx` from `bs.concrete_grades` (e.g. `"M35"`) |
+| `concreteGradeAbutmentCap` | Parse `Sub Mxx` from `bs.concrete_grades` (e.g. `"M35"`) |
+| `steelGrade` | `bs.rebar_grade ?? "Fe500D"` |
+| `seismicZone` | `"ZONE-" + (bs.seismic_zone ?? "IV")` |
+
+### 4.2 Mapping to Sheet 10: `BearingForceParams` (`src/model/bridgeSuiteParams.ts`)
+
+App 1's `bearing_reactions[]` gives exact per-bearing reactions for every support line (`A1`, `P1 Left Seat`, `P1 Right Seat`, `A2`):
+- **SLS Vertical Max (`vMax`):** `Fz_DL_kN + Fz_SIDL_kN + Fz_LL_kN` (converted to kN or Tonnes per sheet units)
+- **SLS Vertical Min (`vMin`):** `Fz_DL_kN + Fz_SIDL_kN`
+- **ULS Vertical Max (`vMax`):** `Fz_ULS_max_kN`
+- **ULS Vertical Min (`vMin`):** `Fz_ULS_min_kN` (flag red if `< 0` uplift!)
+- **Horizontal Longitudinal (`hl`):** `Fx_long_kN`
+- **Horizontal Transverse (`ht`):** `Fy_trans_kN`
+- **Thermal Movement (`transLongRev`):** from `fea_3d_results.transition_pier_audit[].thermal_exp_left_mm / right_mm`!
+
+### 4.3 Mapping to `section_steel_requirements[]` & `component_steel_zone_guides[]` → Smart Rebar Auto-Sizer (`src/model/rebarAutoSizer.ts`)
+
+Because App 1 outputs **pure required steel cross-sectional area** (`Ast_req` in `mm²` or `mm²/m`, `Asv_s_req_mm2_m` in `mm²/m`, `Ap_req` in `mm²`) with **ZERO invented bar diameters**, **App 2 MUST implement a deterministic Rebar Auto-Sizer + Live Compliance Checker**:
+
+1. **Standard Indian Bar Area Table (`IS:1786`):**
+   - `Ø8 = 50.27 mm²`, `Ø10 = 78.54 mm²`, `Ø12 = 113.10 mm²`, `Ø16 = 201.06 mm²`, `Ø20 = 314.16 mm²`, `Ø25 = 490.87 mm²`, `Ø28 = 615.75 mm²`, `Ø32 = 804.25 mm²`.
+   - `15.2 mm 7-ply 1860 MPa PT Strand = 140.0 mm²`.
+2. **Count-Based Main Bars (Girder Bottom Flange, Pier Cap Top, Pier Column, Bored Pile):**
+   - Given `Ast_req` (`mm²`), section width `b_avail` (`mm` inside stirrups & cover), choose preferred bar diameter `d` (e.g. `25 mm` or `32 mm` for T-beam bottom flange; `16–20 mm` for PSC skin rebar; `20–25 mm` for Pier Columns/Piles):
+     - `nos = Math.max(minNos, Math.ceil(Ast_req / area(d)))`
+     - Verify horizontal clear bar spacing `>= Math.max(d, 25 mm)` per layer (`IRC:112 Cl. 15.2.2`), splitting cleanly into 2 layers if single layer exceeds `b_avail`.
+     - **Curtailment (T-Beam / Slab):**
+       - Mid-Span (`0.50L`): full `nos_mid` satisfying `Ast_req(0.50L)`.
+       - Quarter-Span (`0.25L`): `nos_qtr` satisfying `Ast_req(0.25L)` (curtail `nos_mid - nos_qtr` bars with `Ld` anchorage extension!).
+       - Supports (`0.0L / 1.0L`): carry through `>= max(Ast_req(0.0L), 0.33 * nos_mid)` into bearing zone!
+3. **Spacing-Based Slab / Wall / Footing Mats (`mm²/m`):**
+   - Given `Ast_req_per_m` (`mm²/m`), test diameters `d ∈ [10, 12, 16, 20, 25]`:
+     - `spacing_mm = Math.floor((area(d) * 1000 / Ast_req_per_m) / 5) * 5` (snap to clean `5 mm` or `10 mm` increments: e.g. `100, 125, 150, 175, 200 mm c/c`).
+     - Prefer first diameter giving `100 <= spacing_mm <= 200 mm c/c` (avoid congested `< 100 mm` or sparse `> 250 mm`).
+4. **Vertical Shear Stirrups / Confining Hoops (`Asv_s_req_mm2_m` in `mm²/m`):**
+   - Given `Asv_s_req` (`mm²/m`) and `legs` (`2L` for narrow diaphragms, `4L` for T-Beam/PSC webs, `6L` for wide pier caps):
+     - Test `d ∈ [10, 12, 16]`: `spacing_mm = Math.floor(((legs * area(d) * 1000) / Asv_s_req) / 5) * 5`.
+     - Prefer `100 <= spacing_mm <= 200 mm c/c` near supports (`0.0L–0.15L`), relaxing to `150–250 mm c/c` in midspan (`0.25L–0.75L`) matching App 1's exact support vs midspan `Asv/s`!
+5. **Prestressing Tendons (PSC I-Girder / Box):**
+   - Extract `Ap_req` (`mm²`) from `section_steel_requirements` (`pt_strands`) or `component_steel_zone_guides` (`Z5`).
+   - `total_strands = Math.ceil(Ap_req / 140.0)` → split into balanced cables (e.g., `12T15` or `19T15` ducts) matching `CableProfileParams.cables[]`!
+6. **LIVE STRUCTURAL COMPLIANCE BAR (Mandatory Safety Feature in App 2!):**
+   - Once a Handover JSON is imported, **store `handoverDemands`** alongside the drawing state.
+   - Whenever the engineer edits ANY bar diameter, bar count, leg count, or spacing in App 2's control panel, recompute `Ast_prov` and `Asv/s_prov` live and show a crisp badge next to each rebar group:
+     - `✅ SAFE: Ast_prov = 7,238 mm² >= Ast_req = 6,874 mm² (+5.3%)`
+     - `❌ DEFICIT: Ast_prov = 6,032 mm² < Ast_req = 6,874 mm² (-12.2% — Increase bar dia or count!)`
+   - Never silently allow an under-reinforced drawing to be exported without warning!
+
+---
+
+## 5. Multi-Bridge & Mixed-Span Roadmap for `bridge-drawing-version-2`
+
+Currently `bridge-drawing-version-2` has **1 complete bridge suite** (`psc-l-girder` 10-sheet set) plus an inactive `RCC_TBEAM_BRIDGE_TEMPLATE` and `RCC_BOX_CULVERT_TEMPLATE` in `src/model/bridgeTemplates.ts`. Here is the exact modular scaling architecture so the user or AI can pick ANY bridge (single-type or 2+/mixed-type):
+
+### 5.1 Bridge Type Key Registry (1:1 Identical Between App 1 & App 2!)
+
+| App 1 `span_types` Code | Bridge Superstructure Family | Target Template ID in App 2 | Current Status in App 2 |
+|---|---|---|---|
+| `PSCI` | Precast Post-Tensioned PSC I-Girder | `psc-l-girder` (10-Sheet Suite) | **READY (Active)** — wire Handover Mapper! |
+| `TBEAM` | RCC T-Beam & Cast-in-Situ Deck Slab | `rcc-tbeam-deck` (Multi-View / Multi-Sheet) | **Draft in `bridgeTemplates.ts`** — activate & upgrade to full Multi-Sheet! |
+| `BOXB` | Monolithic Multi-Cell RCC Box Culvert | `rcc-box-culvert` | **Draft in `bridgeTemplates.ts`** — activate & add multi-cell support! |
+| `SLAB` / `VSLAB` | RCC Solid / Voided Deck Slab | `rcc-solid-slab` | To add (Declarative / Suite) |
+| `BOX` | Hollow Single/Twin-Cell PSC Box Girder | `psc-box-girder` | To add (Suite + Cable Profile) |
+| `SPLATE` | Composite Structural Steel Plate Girder + RCC Deck | `steel-plate-composite` | To add (Steel Fabrication Plate/Stiffener/Studs + RCC Deck Sheet!) |
+| `SBOX` | Composite Structural Steel Box Girder + RCC Deck | `steel-box-composite` | To add (Steel Tub Fabrication + RCC Deck Sheet!) |
+| `TRUSS` | Through/Deck Steel Truss Bridge | `steel-truss-bridge` | To add (Truss Elevation, Chord/Gusset/Bracing + Composite Deck) |
+| `ARCH` | Bowstring Tied Steel Arch Bridge | `steel-tied-arch` | To add (Parabolic Arch Rib, Hangers, Tie Girder + Deck) |
+| `CS` / `EXTRA` / `SUSP` | Cable-Stayed / Extradosed / Suspension | `longspan-cable-bridge` | To add (Pylon, Stay/Main Cable, Box Deck) |
+
+### 5.2 Substructure, Foundation & GAD Sheet Modules (Shared Across All Bridges!)
+Add reusable parametric sheet families in App 2 so EVERY bridge gets a complete submission pack:
+1. **`gad-elevation-plan`** — General Arrangement Drawing using `vertical_levels_matrix[]` (`FRL`, `Soffit`, `HFL`, `Design HFL`, `LWL`, `Bed`, `Pier/Abutment Scour MSL`, `Founding/Toe RL`) + all spans in elevation/plan!
+2. **`pier-cap-standard`** & **`pier-cap-stepped-transition`** — When `transition_pier_audit[].is_stepped_cap === true`, automatically load the **Stepped Transition Pier Cap** sheet (`step_drop_mm`, `±e_pier` twin pedestals, two-height stirrups, and `Z5` step-riser vertical hanger bars!).
+3. **`pier-shaft-col-wall`** — Multi-column circular pier (`Øcol`) or solid wall pier with cutwater, including `IRC:SP:114` top/bottom 15% plastic-hinge confining hoops.
+4. **`abutment-wall-dirt-wings`** — Retaining stem (earth-face main tension `Z1`), seat cap, dirt wall (`Z4`), return/wing walls, weep holes, and approach slab.
+5. **`pile-cap-and-piles`** — Strictly following **`IRC:78-2014` & `IS:2911`** (`3.0D` c/c pile pitch, `>= 150 mm` clear outer edge overhang, `tc >= 1.5D`, `75 mm` clear cover, `75 mm` pile embedment into pile cap, full longitudinal & helical cage through unconfined scour zone).
+6. **`open-raft-footing`** & **`well-caisson`** — Spread/raft footing (with `150 mm` M15 PCC) or circular steining well foundation.
+
+### 5.3 Mixed-Span / 2-Type Bridge Drawing Pack Support (e.g. `20m TBEAM + 35m SPLATE`)
+When `bridge_summary.is_mixed_bridge === true`:
+- Do **NOT** force all spans into a single bridge template!
+- Group spans by unique signature `(bridge_type, L_m, D_m, nG)` — exactly matching App 1's `component_steel_zone_guides`:
+  - **Span Group 1 (`Span 1 · 20.0m TBEAM`):** Loads `rcc-tbeam-deck` template with Span 1 variables & Span 1 `Ast_req / Asv/s`.
+  - **Span Group 2 (`Span 2 · 35.0m SPLATE`):** Loads `steel-plate-composite` template with Span 2 steel plate dimensions (`bft×tft`, `hw×tw`, `bfb×tfb`), shear connectors & Span 2 Deck Slab rebar.
+  - **Transition Pier (`P1`):** Loads `pier-cap-stepped-transition` with `step_drop_mm = 460 mm`, `±e_pier`, and `M_unbal_uls_kNm`!
+  - **Substructure & Foundations (`A1`, `P1`, `A2`):** Loads shared Pier/Abutment/Pile Cap/Pile sheets.
+  - **Unified Master BBS:** Aggregates steel tonnage across all active templates cleanly!
+
+### 5.4 AI Template Selector & Synthesizer Role (`BridgeExpertStudioView` + `/api/ai/chat`)
+When the user imports a Handover JSON into `bridge-drawing-version-2`:
+1. **Known Template Match:** Immediately activates the matching template(s), maps every variable, auto-sizes bars from `Ast_req / Asv/s`, and shows a summary modal (`"Imported 45m PSC I-Girder — 30 dimensions, 10 Bearing Force rows & 18 rebar zones auto-filled (All Ast_prov >= Ast_req PASS)"`).
+2. **Missing Template (User or AI Choice):** Displays a clear chooser card:
+   - **Option 1:** Map to an existing template (user picks manually).
+   - **Option 2:** Click **`✨ Generate Template with AI from Handover`** — sends the compact `geometry_3d` + `component_steel_zone_guides` (`Z1–Z5` with exact plain-English requirements!) into `/api/ai/chat` so the AI synthesizes a brand-new `DeclarativeBridgeTemplate` (with `size`, `dia`, `spacing`, `count` variables + SVG views + BBS + AutoLISP) tailored to that exact bridge!
+
+---
+
+## 6. Concrete Implementation Plan for the AI Agent Building `bridge-drawing-version-2`
+
+Build these modules cleanly in order — **do not break any existing 10-sheet PSC I-Girder rendering, Crop-Compare, or AutoLISP generation**:
+
+### Phase 1: Handover Ingestion & Auto-Mapping (Immediate Value on Existing 10-Sheet PSC Suite!)
+1. **Create `src/model/designLineHandover.ts`:**
+   - TypeScript interfaces for `DesignLineHandoverPayload` (`schema_version`, `steel_requirement_report`, `geometry_3d`).
+   - `parseAndValidateHandover(json)` — accepts either full App 1 handover JSON or raw `steel_requirement_report`.
+   - `mapHandoverToBridgeSuite(handover, spanIndex = 0): { suitePatch: Partial<BridgeProjectSuite>; girderPatch: Partial<GirderDrawingParams>; demands: SteelAreaDemandMap; warnings: string[] }`.
+   - `mapHandoverToDeclarativeVars(handover, template, spanIndex = 0): { values: BridgeVariableValues; demands: SteelAreaDemandMap }`.
+2. **Create `src/model/rebarAutoSizer.ts`:**
+   - Pure deterministic functions:
+     - `pickMainBarsForArea(astReqMm2, availWidthMm, preferredDias?)` → `{ dia, nos, layers, astProvMm2, marginPct }`
+     - `pickSlabSpacingForArea(astReqPerM, preferredDias?)` → `{ dia, spacingMm, astProvPerM, marginPct }`
+     - `pickStirrupSpacingForArea(asvSReqPerM, legs, preferredDias?)` → `{ dia, legs, spacingMm, asvSProvPerM, marginPct }`
+     - `evaluateTemplateCompliance(activeVars, demands)` → per-zone `PASS / FAIL` array (`Ast_prov` vs `Ast_req`).
+3. **Update `server.ts`:**
+   - Add CORS allowlist for local App 1 (`http://127.0.0.1:8770`, `http://localhost:8770`).
+   - Add `POST /api/handover/import` (stores latest imported handover in `data/last_handover.json`, returns summary + detected `span_types` + recommended templates) and `GET /api/handover/latest`.
+4. **Update `src/App.tsx` & Control Panels:**
+   - Add **`📥 Import FEA Handover (.json)`** button in the top header (supports drag-and-drop JSON file OR auto-loads from `/api/handover/latest` when launched via URL `?handover=latest`).
+   - Add a **Live Steel Compliance Strip** in the sidebar showing every FEA zone (`Z1..Z5`: `Required mm²` vs `Provided mm²` → `PASS` green / `DEFICIT` red) that updates live as the engineer edits bar diameters or spacings!
+   - Expose imported `component_steel_zone_guides` & `geometry_3d` inside `ActiveWorkspaceContextPayload` sent to `/api/ai/chat` so the in-app Bridge Expert AI sees the exact FEA demands when helping the user!
+
+### Phase 2: Activate Multi-Bridge Templates & Mixed-Span Pack Mode
+1. Enable `RCC_TBEAM_BRIDGE_TEMPLATE` and `RCC_BOX_CULVERT_TEMPLATE` in `BUILTIN_DECLARATIVE_TEMPLATES` (`src/model/bridgeTemplates.ts`) and ensure their variable keys map cleanly from `mapHandoverToDeclarativeVars`.
+2. Add **Span-Group Switcher** in `TemplatesLibraryView.tsx` & header when `handover.steel_requirement_report.bridge_summary.is_mixed_bridge === true` (e.g. `[Span 1: 20m T-Beam] | [Span 2: 35m Steel Plate] | [P1: Stepped Transition Pier]`).
+3. Incrementally add dedicated high-precision templates for `SPLATE`, `SBOX`, `SLAB`, `BOX`, `TRUSS`, `ARCH`, plus shared Substructure/Foundation/GAD sheets (`pier-cap-stepped-transition`, `pier-shaft`, `abutment`, `pile-cap-and-piles`).
+
+### Phase 3: One-Click "Send to CAD Drawing Studio" in App 1 (`design-line-smart-bridge-v2`)
+- Add a **`📐 Send to CAD Studio`** button alongside `📥 JSON (For Drawing App)` in App 1 Card 1B that POSTs the Handover JSON to `http://127.0.0.1:3000/api/handover/import` and opens `http://127.0.0.1:3000/?handover=latest` (with graceful fallback to downloading `bridge_handover.json` if App 2 isn't running locally).
+
+---
+
+## 7. Non-Negotiable Engineering & CAD Drafting Rules (Both Apps)
+
+1. **Zero Hardcoded Dimensions or Fake Bar Diameters:** Every concrete/steel dimension in App 2 must trace back to a parametric variable imported from App 1's `geometry_3d`. Never overwrite user-supplied geometry with stale defaults.
+2. **Units Discipline:** App 1 stores geometry in **metres (`m`)** and steel areas in **`mm²` / `mm²/m`** and forces in **`kN` / `kN·m`**. App 2 CAD drawings operate in **millimetres (`mm`)**. Always convert explicitly (`* 1000`) and verify rounding.
+3. **Strict Indian Code Compliance (`IRC:112`, `IRC:78`, `IRC:22`, `IRC:24`, `IS:2502`, `SP:34`):**
+   - Clear covers: `40–45 mm` superstructure/deck, `50 mm` pier/abutment shafts, `75 mm` foundations & bored piles.
+   - Bored pile spacing = `3.0D` c/c (soil), clear outer pile-cap edge overhang `>= 150 mm`, pile-cap thickness `tc >= 1.5D`, pile embedment into cap = `75 mm`.
+   - Seismic hooks `135°` in plastic hinge zones (`15%` column height top & bottom per `IRC:SP:114`).
+4. **Honest Safety Reporting:** If the engineer manually edits bar diameters/spacings in App 2 below App 1's `Ast_req` or `Asv/s_req`, clearly highlight **`DEFICIT`** — never mask an unsafe rebar selection as `PASS`.
+5. **AutoCAD Export Hygiene:** All generated `.LSP` / `.DXF` files must remain OSNAP-safe, use native AutoCAD `DIMENSION` entities, clean layers, and 1:1 `mm` model space sync with the live SVG preview and BBS schedule.
+
+---
+
+*Document Version: `1.0` (Synced with `design-line-smart-bridge-v2` `v7.4.0` & `bridge-drawing-version-2` `main` on 2026-12-15)*
