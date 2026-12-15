@@ -351,41 +351,186 @@ When the user imports a Handover JSON into `bridge-drawing-version-2`:
 
 ---
 
-## 6. Concrete Implementation Plan for the AI Agent Building `bridge-drawing-version-2`
+## 6. Zero-Coupling Template & JSON Schema Sync Protocol (How Both Apps Automatically Know New Templates & The JSON Format)
 
-Build these modules cleanly in order — **do not break any existing 10-sheet PSC I-Girder rendering, Crop-Compare, or AutoLISP generation**:
+A core scalability requirement of this two-app ecosystem is **zero manual re-synchronization**: adding a new bridge drawing template (hand-authored or AI-synthesized) in `bridge-drawing-version-2` MUST NEVER require editing App 1 (`design-line-smart-bridge-v2`), and App 2's mapper MUST NEVER need hardcoded `if/else` patches for every new template. This is achieved through **4 tightly integrated layers**:
 
-### Phase 1: Handover Ingestion & Auto-Mapping (Immediate Value on Existing 10-Sheet PSC Suite!)
-1. **Create `src/model/designLineHandover.ts`:**
-   - TypeScript interfaces for `DesignLineHandoverPayload` (`schema_version`, `steel_requirement_report`, `geometry_3d`).
-   - `parseAndValidateHandover(json)` — accepts either full App 1 handover JSON or raw `steel_requirement_report`.
-   - `mapHandoverToBridgeSuite(handover, spanIndex = 0): { suitePatch: Partial<BridgeProjectSuite>; girderPatch: Partial<GirderDrawingParams>; demands: SteelAreaDemandMap; warnings: string[] }`.
-   - `mapHandoverToDeclarativeVars(handover, template, spanIndex = 0): { values: BridgeVariableValues; demands: SteelAreaDemandMap }`.
-2. **Create `src/model/rebarAutoSizer.ts`:**
-   - Pure deterministic functions:
-     - `pickMainBarsForArea(astReqMm2, availWidthMm, preferredDias?)` → `{ dia, nos, layers, astProvMm2, marginPct }`
-     - `pickSlabSpacingForArea(astReqPerM, preferredDias?)` → `{ dia, spacingMm, astProvPerM, marginPct }`
-     - `pickStirrupSpacingForArea(asvSReqPerM, legs, preferredDias?)` → `{ dia, legs, spacingMm, asvSProvPerM, marginPct }`
-     - `evaluateTemplateCompliance(activeVars, demands)` → per-zone `PASS / FAIL` array (`Ast_prov` vs `Ast_req`).
-3. **Update `server.ts`:**
-   - Add CORS allowlist for local App 1 (`http://127.0.0.1:8770`, `http://localhost:8770`).
-   - Add `POST /api/handover/import` (stores latest imported handover in `data/last_handover.json`, returns summary + detected `span_types` + recommended templates) and `GET /api/handover/latest`.
-4. **Update `src/App.tsx` & Control Panels:**
-   - Add **`📥 Import FEA Handover (.json)`** button in the top header (supports drag-and-drop JSON file OR auto-loads from `/api/handover/latest` when launched via URL `?handover=latest`).
-   - Add a **Live Steel Compliance Strip** in the sidebar showing every FEA zone (`Z1..Z5`: `Required mm²` vs `Provided mm²` → `PASS` green / `DEFICIT` red) that updates live as the engineer edits bar diameters or spacings!
-   - Expose imported `component_steel_zone_guides` & `geometry_3d` inside `ActiveWorkspaceContextPayload` sent to `/api/ai/chat` so the in-app Bridge Expert AI sees the exact FEA demands when helping the user!
+### 6.1 Layer 1 — Universal Stable JSON Contract + Machine-Readable Schema (`handover_schema.v1.json`)
+- **App 1 NEVER knows App 2's CAD template variable names.** App 1 always emits ONE universal, engineering-standard JSON envelope (`schema_version: "design-line-smart-bridge-v7.0-external-drawing-handover"`) describing physical bridge geometry (`m`), support reactions (`kN`), and required steel areas (`mm²` / `mm²/m`).
+- **Machine-Readable Contract File (Synced in BOTH Repos):**
+  - App 1 repo: `docs/handover_schema.v1.json` (also served live via **`GET /api/handover/schema`** on `http://127.0.0.1:8770/api/handover/schema`).
+  - App 2 repo: `handover_schema.v1.json` (located right beside `DESIGN_LINE_TO_CAD_HANDOVER_SPEC.md`).
+- **Versioning Rule (Never Break Existing Templates):**
+  - Additive optional fields can be added safely under `"design-line-smart-bridge-v7.0-external-drawing-handover"`.
+  - Existing keys (`span.L_c2c_m`, `deck.overall_width_m`, `Ast_req`, `Asv_s_req_mm2_m`, `Z1..Z5`) are immutable. Breaking changes require bumping `schema_version`.
 
-### Phase 2: Activate Multi-Bridge Templates & Mixed-Span Pack Mode
-1. Enable `RCC_TBEAM_BRIDGE_TEMPLATE` and `RCC_BOX_CULVERT_TEMPLATE` in `BUILTIN_DECLARATIVE_TEMPLATES` (`src/model/bridgeTemplates.ts`) and ensure their variable keys map cleanly from `mapHandoverToDeclarativeVars`.
-2. Add **Span-Group Switcher** in `TemplatesLibraryView.tsx` & header when `handover.steel_requirement_report.bridge_summary.is_mixed_bridge === true` (e.g. `[Span 1: 20m T-Beam] | [Span 2: 35m Steel Plate] | [P1: Stepped Transition Pier]`).
-3. Incrementally add dedicated high-precision templates for `SPLATE`, `SBOX`, `SLAB`, `BOX`, `TRUSS`, `ARCH`, plus shared Substructure/Foundation/GAD sheets (`pier-cap-stepped-transition`, `pier-shaft`, `abutment`, `pile-cap-and-piles`).
+### 6.2 Layer 2 — Self-Describing Templates (`supportedBridgeTypes` + `handoverBindings`) in App 2
+Every template in `bridge-drawing-version-2` — whether a built-in declarative template in `src/model/bridgeTemplates.ts` OR an AI-generated template saved in `data/custom_templates.json` — **carries its own bridge-type matcher and JSON binding map** as optional, 100% backward-compatible fields on `DeclarativeBridgeTemplate`:
 
-### Phase 3: One-Click "Send to CAD Drawing Studio" in App 1 (`design-line-smart-bridge-v2`)
-- Add a **`📐 Send to CAD Studio`** button alongside `📥 JSON (For Drawing App)` in App 1 Card 1B that POSTs the Handover JSON to `http://127.0.0.1:3000/api/handover/import` and opens `http://127.0.0.1:3000/?handover=latest` (with graceful fallback to downloading `bridge_handover.json` if App 2 isn't running locally).
+```ts
+export type HandoverBindingMode =
+  | 'expr'               // Safe algebraic expression over handover roots (e.g. "span.L_c2c_m * 1000")
+  | 'autoMainBarDia'     // Deterministic IS:1786 / IRC:112 main bar diameter from Ast_req (mm²)
+  | 'autoMainBarCount'   // Deterministic main bar count ensuring Ast_prov >= Ast_req
+  | 'autoSlabDia'        // Deterministic slab/wall/mat bar diameter from Ast_req (mm²/m)
+  | 'autoSlabSpacing'    // Deterministic slab/wall/mat spacing (snapped to 5/10 mm c/c)
+  | 'autoStirrupDia'     // Deterministic shear stirrup diameter from Asv_s_req_mm2_m
+  | 'autoStirrupSpacing' // Deterministic shear stirrup spacing for `legs` (2L/4L/6L)
+  | 'autoPtStrands';     // Deterministic 1860 MPa strand/cable count from Ap_req / pt_strands
+
+export interface HandoverBindingRule {
+  mode: HandoverBindingMode;
+  /** Safe expression using canonical roots from handover_schema.v1.json (span.*, deck.*, tbeam_girder.*, steel_spec.*, pier.*, abutment.*, etc.) */
+  source?: string;
+  /** Semantic steel zone target for auto* modes */
+  zone?: 'Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5';
+  /** Station selector in section_steel_requirements[] */
+  station?: 'Mid-Span' | 'Quarter' | 'Support' | 'Max';
+  /** Optional available clear width expression (mm) for bar spacing/layer check */
+  availWidthExpr?: string;
+  /** Stirrup legs for autoStirrup* modes (e.g. 2, 4, 6) */
+  legs?: number;
+  /** Preferred Indian bar diameters (e.g. [20, 25, 28, 32] or [10, 12, 16]) */
+  preferredDias?: number[];
+  /** Rounding increment in mm (default 5 mm for dimensions/spacings) */
+  roundToMm?: number;
+  fallback?: number;
+}
+
+// Backward-compatible additions to `DeclarativeBridgeTemplate` (src/model/bridgeTemplates.ts):
+export interface DeclarativeBridgeTemplate {
+  // ... all existing fields (id, name, bridgeType, variables, derivedFormulas, views, bbsItems) remain unchanged ...
+  /** Exact App 1 `span_types` codes this template handles (e.g. ["TBEAM"], ["PSCI"], ["SPLATE"], ["BOXB"]) */
+  supportedBridgeTypes?: string[];
+  /** Structural scope so Mixed-Span & Substructure drawing packs route automatically */
+  componentScope?:
+    | 'superstructure' | 'deck_slab' | 'cross_girder'
+    | 'pier_cap' | 'pier_cap_stepped' | 'pier_shaft'
+    | 'abutment' | 'pile_cap' | 'open_footing'
+    | 'bored_pile' | 'well_caisson' | 'gad' | 'box_culvert';
+  /** Handover contract version these bindings target */
+  handoverSchemaVersion?: string;
+  /** Self-describing mapping from App 1 Handover JSON -> this template's `variables[]` (ZERO AI needed at runtime!) */
+  handoverBindings?: Record<string, HandoverBindingRule | string>;
+}
+```
+
+**Concrete Self-Describing Example (RCC T-Beam Template — Zero AI Needed Whenever Used!):**
+```json
+{
+  "id": "rcc-tbeam-deck",
+  "supportedBridgeTypes": ["TBEAM"],
+  "componentScope": "superstructure",
+  "handoverSchemaVersion": "design-line-smart-bridge-v7.0-external-drawing-handover",
+  "handoverBindings": {
+    "spanMm":          "span.L_c2c_m * 1000",
+    "deckWidthMm":     "deck.overall_width_m * 1000",
+    "girderDepthMm":   "span.D_total_m * 1000",
+    "webWidthMm":      "span.bw_m * 1000",
+    "slabThickMm":     "span.ds_m * 1000",
+    "girderCount":     "span.nG",
+    "girderSpacingMm": "span.sp * 1000",
+    "mainBotDia":      { "mode": "autoMainBarDia",     "zone": "Z1", "station": "Mid-Span", "availWidthExpr": "span.bw_m * 1000 - 110", "preferredDias": [25, 28, 32] },
+    "mainBotNos":      { "mode": "autoMainBarCount",   "zone": "Z1", "station": "Mid-Span", "availWidthExpr": "span.bw_m * 1000 - 110", "preferredDias": [25, 28, 32] },
+    "stirrupDia":      { "mode": "autoStirrupDia",     "zone": "Z2", "station": "Support",  "legs": 4, "preferredDias": [10, 12] },
+    "stirrupSpcEnd":   { "mode": "autoStirrupSpacing", "zone": "Z2", "station": "Support",  "legs": 4, "preferredDias": [10, 12] },
+    "stirrupSpcMid":   { "mode": "autoStirrupSpacing", "zone": "Z2", "station": "Mid-Span", "legs": 4, "preferredDias": [10, 12] }
+  }
+}
+```
+> **Why This Eliminates All Coupling:** The moment ANY new template with `supportedBridgeTypes` + `handoverBindings` is added to App 2 (in code OR in `data/custom_templates.json`), App 2's generic deterministic `applyHandoverBindings(handover, template, spanIdx)` engine automatically resolves it and generates 100% verified drawings **with zero AI calls and zero mapper code edits**!
+
+### 6.3 Layer 3 — Live Template Catalog Discovery (`GET /api/templates/catalog`) Between Both Apps
+Currently `bridge-drawing-version-2`'s `server.ts` serves `GET /api/templates` returning `{ ok: true, templates: readCustomTemplates() }` (only custom AI templates). Keep `GET /api/templates` untouched for backward compatibility, and add **`GET /api/templates/catalog`** returning a lightweight, unified manifest of **ALL** active templates (coded suites + built-in declarative templates + custom templates):
+
+```json
+{
+  "ok": true,
+  "app": "bridge-drawing-version-2",
+  "handover_schema_version": "design-line-smart-bridge-v7.0-external-drawing-handover",
+  "templates": [
+    {
+      "id": "psc-l-girder",
+      "name": "PSC I-Girder Complete 10-Sheet Suite",
+      "kind": "suite",
+      "source": "builtin",
+      "supportedBridgeTypes": ["PSCI"],
+      "componentScope": "superstructure",
+      "sheetCount": 10,
+      "hasHandoverBindings": true
+    },
+    {
+      "id": "rcc-tbeam-deck",
+      "name": "RCC T-Beam Girder & Deck Slab",
+      "kind": "declarative",
+      "source": "builtin",
+      "supportedBridgeTypes": ["TBEAM"],
+      "componentScope": "superstructure",
+      "sheetCount": 1,
+      "hasHandoverBindings": true
+    }
+  ]
+}
+```
+- **How App 1 Discovers New Templates Live:** When the user views Card 1B or clicks **`📐 Send to CAD Studio`** in App 1 (`http://127.0.0.1:8770`), App 1 sends a fast (`1.5s` timeout) `GET http://127.0.0.1:3000/api/templates/catalog`:
+  1. Compares the bridge's `bridge_summary.span_types[]` (and stepped transition pier / substructure scopes) against `catalog.templates[].supportedBridgeTypes`.
+  2. Displays an instant live readiness badge inside App 1:
+     - **All matched:** `✅ CAD Studio Ready (All Bridge Types Matched) — Click to Open Drawings (Zero AI Required)`
+     - **New / Unmatched type (e.g. `SPLATE`):** `⚠️ 1 Span Template Ready, 1 New Type (SPLATE) — Send JSON to CAD Studio & Generate Template Once with AI`
+     - **App 2 offline / different PC:** Gracefully falls back to downloading the standard `*_MIDAS_Steel_Report.json` file with zero errors!
+
+### 6.4 Layer 4 — Making AI-Synthesized Templates Automatically Handover-Aware ("Generate Once With AI → Reuse Forever Without AI")
+Whenever a user imports a Handover JSON for a bridge type that has no template yet and invokes **`✨ Generate Template with AI`** (`POST /api/ai/chat` in App 2):
+1. `server.ts` loads `handover_schema.v1.json` (its `x-handover-binding-dictionary` roots & modes) + the imported `data/last_handover.json` (compact `geometry_3d` + `component_steel_zone_guides` `Z1–Z5`, stripping raw SVG strings to save tokens).
+2. `server.ts` injects those exact canonical binding paths into the AI system prompt and requires the AI to emit **`supportedBridgeTypes`**, **`componentScope`**, **`handoverSchemaVersion`**, and **`handoverBindings`** inside the generated `DeclarativeBridgeTemplate` JSON.
+3. On `POST /api/templates`, `server.ts` preserves those fields in `data/custom_templates.json`, and `GET /api/templates/catalog` immediately advertises the new template to BOTH App 2 and App 1!
+4. **Result:** Every future project of that bridge type runs **100% deterministically without AI** — whether the user selects the template manually or imports a new Handover JSON from App 1!
 
 ---
 
-## 7. Non-Negotiable Engineering & CAD Drafting Rules (Both Apps)
+## 7. Concrete Implementation Plan for the AI Agent Building `bridge-drawing-version-2`
+
+Build these modules cleanly in order — **do not break any existing 10-sheet PSC I-Girder rendering, Crop-Compare, or AutoLISP generation**:
+
+### Phase 1: Handover Ingestion, Self-Describing Bindings & Live Discovery (Immediate Value!)
+1. **Extend `src/model/bridgeTemplates.ts`:**
+   - Add the optional fields `supportedBridgeTypes`, `componentScope`, `handoverSchemaVersion`, and `handoverBindings` (`HandoverBindingRule`) to `DeclarativeBridgeTemplate`.
+   - Ensure the safe recursive-descent expression evaluator supports dotted lookup expressions over handover binding roots (still zero `eval` / zero `new Function`!).
+2. **Create `src/model/designLineHandover.ts`:**
+   - TypeScript interfaces matching `handover_schema.v1.json` (`DesignLineHandoverPayload`).
+   - `parseAndValidateHandover(json)` — validates `schema_version` and accepts either full App 1 handover JSON or raw `steel_requirement_report`.
+   - `mapHandoverToBridgeSuite(handover, spanIndex = 0)` — maps to existing 10-sheet `psc-l-girder` suite (`CommonBridgeVariables`, `BearingForceParams`, `CableProfileParams`, `GirderDrawingParams`, plus `demands: SteelAreaDemandMap`).
+   - `applyHandoverBindings(handover, template, spanIndex = 0)` — generic deterministic evaluator for ANY template's `handoverBindings` (works identically for built-in AND AI-generated templates, zero AI at runtime!).
+   - `matchTemplatesForHandover(handover, catalog)` — groups spans by unique `(bridge_type, L_m, D_m, nG)` and matches against `supportedBridgeTypes` & `componentScope`.
+3. **Create `src/model/rebarAutoSizer.ts`:**
+   - Pure deterministic functions (`IS:1786` / `IRC:112`):
+     - `pickMainBarsForArea(astReqMm2, availWidthMm, preferredDias?)` → `{ dia, nos, layers, astProvMm2, marginPct }`
+     - `pickSlabSpacingForArea(astReqPerM, preferredDias?)` → `{ dia, spacingMm, astProvPerM, marginPct }`
+     - `pickStirrupSpacingForArea(asvSReqPerM, legs, preferredDias?)` → `{ dia, legs, spacingMm, asvSProvPerM, marginPct }`
+     - `evaluateTemplateCompliance(activeVars, demands)` → per-zone `PASS / DEFICIT` array (`Ast_prov` vs `Ast_req`).
+4. **Update `server.ts`:**
+   - Add CORS allowlist for local App 1 (`http://127.0.0.1:8770`, `http://localhost:8770`).
+   - Add **`GET /api/templates/catalog`** returning unified discovery metadata for built-in suites (`psc-l-girder`), `BUILTIN_DECLARATIVE_TEMPLATES`, and `data/custom_templates.json`.
+   - Add **`POST /api/handover/import`** (persists `data/last_handover.json`, returns detected `span_types` + matched/missing templates from catalog) and **`GET /api/handover/latest`**.
+   - Inject `handover_schema.v1.json` (`x-handover-binding-dictionary`) + compact `last_handover.json` into **`POST /api/ai/chat`** whenever synthesizing new templates so every new AI template includes `supportedBridgeTypes` + `handoverBindings`.
+5. **Update `src/App.tsx` & Control Panels:**
+   - Add **`📥 Import FEA Handover (.json)`** button in header (file upload OR auto-load `?handover=latest`).
+   - Add **Live Steel Compliance Strip** (`Z1..Z5`: `Required mm²` vs `Provided mm²` → `PASS` green / `DEFICIT` red) updating live on every variable edit.
+
+### Phase 2: Activate Multi-Bridge Templates & Mixed-Span Pack Mode
+1. Activate `RCC_TBEAM_BRIDGE_TEMPLATE` (`supportedBridgeTypes: ["TBEAM"]`) and `RCC_BOX_CULVERT_TEMPLATE` (`supportedBridgeTypes: ["BOXB"]`) in `BUILTIN_DECLARATIVE_TEMPLATES` (`src/model/bridgeTemplates.ts`) with full `handoverBindings`.
+2. Add **Span-Group Switcher** in `TemplatesLibraryView.tsx` & header when `bridge_summary.is_mixed_bridge === true` (e.g. `[Span 1: 20m T-Beam] | [Span 2: 35m Steel Plate] | [P1: Stepped Transition Pier]`).
+3. Incrementally add dedicated high-precision templates (`SPLATE`, `SBOX`, `SLAB`, `BOX`, `TRUSS`, `ARCH`) + shared Substructure/Foundation/GAD sheets (`pier-cap-stepped-transition`, `pier-shaft`, `abutment`, `pile-cap-and-piles`), each carrying its own `supportedBridgeTypes` + `handoverBindings`.
+
+### Phase 3: Live Catalog Check & One-Click "Send to CAD Studio" in App 1 (`design-line-smart-bridge-v2`)
+1. Expose **`GET /api/handover/schema`** in `app/server.py` serving `docs/handover_schema.v1.json`.
+2. Add a **`📐 Send to CAD Studio`** button alongside `📥 JSON (For Drawing App)` in App 1 Card 1B that:
+   - Checks `GET http://127.0.0.1:3000/api/templates/catalog` (1.5s timeout) to show live matched vs missing CAD templates right inside App 1.
+   - POSTs the Handover JSON to `http://127.0.0.1:3000/api/handover/import` and provides the direct `http://127.0.0.1:3000/?handover=latest` link (with graceful offline fallback to downloading `*_MIDAS_Steel_Report.json`).
+
+---
+
+## 8. Non-Negotiable Engineering & CAD Drafting Rules (Both Apps)
 
 1. **Zero Hardcoded Dimensions or Fake Bar Diameters:** Every concrete/steel dimension in App 2 must trace back to a parametric variable imported from App 1's `geometry_3d`. Never overwrite user-supplied geometry with stale defaults.
 2. **Units Discipline:** App 1 stores geometry in **metres (`m`)** and steel areas in **`mm²` / `mm²/m`** and forces in **`kN` / `kN·m`**. App 2 CAD drawings operate in **millimetres (`mm`)**. Always convert explicitly (`* 1000`) and verify rounding.
@@ -398,4 +543,4 @@ Build these modules cleanly in order — **do not break any existing 10-sheet PS
 
 ---
 
-*Document Version: `1.0` (Synced with `design-line-smart-bridge-v2` `v7.4.0` & `bridge-drawing-version-2` `main` on 2026-12-15)*
+*Document Version: `1.1` (Added Self-Describing `handoverBindings`, `GET /api/templates/catalog` Live Discovery, `handover_schema.v1.json`, and AI Prompt Injection Protocol — Synced across `design-line-smart-bridge-v2` `v7.4.0` & `bridge-drawing-version-2` `main` on 2026-12-15)*
