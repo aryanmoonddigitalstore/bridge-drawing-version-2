@@ -105,7 +105,7 @@ test('RCC Box Culvert & RCC T-Beam templates update BBS steel takeoff and genera
 });
 
 test('Prefix-Pinned Prompt Cache Engine keeps Layer 0 + Layer 1 byte-identical across variable changes and pending KB updates', () => {
-  assert.equal(BUILTIN_DECLARATIVE_TEMPLATES.length, 0, 'Unwanted default templates should not be bundled');
+  assert.ok(BUILTIN_DECLARATIVE_TEMPLATES.length >= 3, 'Built-in multi-bridge templates (Composite Steel Plate, T-Beam, Box Culvert) are active');
 
   const baseKb: KnowledgeBaseStore = {
     epochId: 1,

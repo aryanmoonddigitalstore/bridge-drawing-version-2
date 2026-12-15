@@ -167,9 +167,12 @@ export interface DeclarativeBridgeTemplate {
   id: string;
   name: string;
   bridgeType: string;
+  bridgeTypeCode?: string;
   codeStandard: string;
   description: string;
   lispCommand: string;
+  refPdfPath?: string;
+  refImagePath?: string;
   source: 'builtin' | 'ai-generated';
   createdAt?: string;
   sheetMeta: {
@@ -1572,8 +1575,258 @@ export const RCC_TBEAM_BRIDGE_TEMPLATE: DeclarativeBridgeTemplate = {
   ],
 };
 
-/** Only user/AI-synthesized templates appear alongside the verified L-Girder base template */
-export const BUILTIN_DECLARATIVE_TEMPLATES: DeclarativeBridgeTemplate[] = [];
+export const COMPOSITE_STEEL_PLATE_TEMPLATE: DeclarativeBridgeTemplate = {
+  id: 'steel-plate-composite',
+  name: 'Composite Steel Plate Girder & RCC Deck Slab (IRC:22 / IRC:112)',
+  bridgeType: 'Steel Plate Composite Bridge',
+  bridgeTypeCode: 'SPLATE',
+  codeStandard: 'IRC:22-2015 / IRC:24-2010 / IRC:112-2020 / IS:2502',
+  description:
+    'Parametric Composite Steel Plate Girder + Cast-in-Situ RCC Deck Slab + NJ Crash Barrier reinforcement sheet modeled from 01 Deck Slab reference DXF (Section A-A, Half Top/Bottom Plan, Typical Section B-B, Crash Barrier Detail & Live BBS).',
+  lispCommand: 'COMPDECK',
+  refPdfPath: '/assets/composite/01_DECK_SLAB_COMPOSITE.pdf',
+  refImagePath: '/assets/composite/refs/01_DECK_SLAB_COMPOSITE.png',
+  source: 'builtin',
+  sheetMeta: {
+    drawingNo: 'AAKLAN/COMP/01-DECK',
+    projectTitle: 'COMPOSITE STEEL PLATE GIRDER BRIDGE — DECK SLAB & CRASH BARRIER REINFORCEMENT',
+    concreteGrade: 'M35 Deck / M40 Crash Barrier',
+    steelGrade: 'Fe500D Rebar / E350 Plate Girder',
+    notes: [
+      '1. ALL DIMENSIONS ARE IN mm & LEVELS IN METRES UNLESS OTHERWISE SPECIFIED.',
+      '2. GRADE OF CONCRETE: M35 FOR CAST-IN-SITU DECK SLAB, M40 FOR RCC CRASH BARRIER.',
+      '3. REINFORCEMENT STEEL: Fe500D CONFORMING TO IS:1786; STRUCTURAL STEEL: E350 (IS:2062).',
+      '4. CLEAR COVER TO REINFORCEMENT: 40 mm FOR DECK SLAB & CRASH BARRIER (IRC:112).',
+      '5. LAP LENGTH OF BARS SHALL BE 45*d TO 55*d AS PER IRC:112; STAGGER LAPS (MAX 50% AT ONE SECTION).',
+      '6. SHEAR STUDS ON STEEL TOP FLANGE SHALL BE WELDED PRIOR TO DECK REINFORCEMENT FIXING (IRC:22).',
+    ],
+  },
+  variables: [
+    { key: 'spanLength', label: 'Span C/C Exp. Joint (L)', category: 'size', unit: 'mm', defaultValue: 16200, min: 10000, max: 45000, step: 100, group: 'Superstructure Geometry' },
+    { key: 'effectiveSpan', label: 'Effective Span C/C Bearing', category: 'size', unit: 'mm', defaultValue: 15800, min: 9000, max: 44000, step: 100, group: 'Superstructure Geometry' },
+    { key: 'deckWidth', label: 'Overall Deck Width (W)', category: 'size', unit: 'mm', defaultValue: 12000, min: 7500, max: 18000, step: 100, group: 'Superstructure Geometry' },
+    { key: 'carriagewayWidth', label: 'Clear Carriageway Width', category: 'size', unit: 'mm', defaultValue: 11000, min: 6500, max: 16500, step: 100, group: 'Superstructure Geometry' },
+    { key: 'numGirders', label: 'No. of Steel Plate Girders', category: 'count', unit: 'nos', defaultValue: 4, min: 2, max: 8, step: 1, group: 'Steel Plate Girder' },
+    { key: 'girderSpacing', label: 'Steel Girder Spacing (c/c)', category: 'size', unit: 'mm', defaultValue: 3000, min: 1800, max: 4200, step: 50, group: 'Steel Plate Girder' },
+    { key: 'steelWebDepth', label: 'Steel Girder Web Depth (hw)', category: 'size', unit: 'mm', defaultValue: 1400, min: 800, max: 2800, step: 50, group: 'Steel Plate Girder' },
+    { key: 'steelTopFlangeW', label: 'Top Flange Width (bft)', category: 'size', unit: 'mm', defaultValue: 470, min: 250, max: 800, step: 10, group: 'Steel Plate Girder' },
+    { key: 'steelBotFlangeW', label: 'Bottom Flange Width (bfb)', category: 'size', unit: 'mm', defaultValue: 650, min: 300, max: 1000, step: 10, group: 'Steel Plate Girder' },
+    { key: 'deckSlabThick', label: 'RCC Deck Slab Thickness (ds)', category: 'size', unit: 'mm', defaultValue: 250, min: 200, max: 350, step: 10, group: 'Deck & Crash Barrier' },
+    { key: 'haunchDepth', label: 'Deck Haunch Depth (hh)', category: 'size', unit: 'mm', defaultValue: 100, min: 50, max: 200, step: 10, group: 'Deck & Crash Barrier' },
+    { key: 'crashBarrierWidth', label: 'Crash Barrier Base Width', category: 'size', unit: 'mm', defaultValue: 500, min: 400, max: 600, step: 25, group: 'Deck & Crash Barrier' },
+    { key: 'crashBarrierHeight', label: 'Crash Barrier Height', category: 'size', unit: 'mm', defaultValue: 1075, min: 900, max: 1200, step: 25, group: 'Deck & Crash Barrier' },
+    { key: 'clearCover', label: 'Clear Cover to Rebar', category: 'size', unit: 'mm', defaultValue: 40, min: 35, max: 55, step: 5, group: 'Deck & Crash Barrier' },
+    // Bar Marks matching 01 Deck Slab reference schedule
+    { key: 'm1Dia', label: 'Mark 1 Top Trans. Bar Dia', category: 'dia', unit: 'mm Φ', defaultValue: 12, min: 10, max: 20, step: 2, barMark: '1', group: 'Deck Reinforcement' },
+    { key: 'm1Spacing', label: 'Mark 1 Top Trans. Spacing', category: 'spacing', unit: 'mm c/c', defaultValue: 110, min: 75, max: 200, step: 5, barMark: '1', group: 'Deck Reinforcement' },
+    { key: 'm2Dia', label: 'Mark 2 Bot Trans. Bar Dia', category: 'dia', unit: 'mm Φ', defaultValue: 12, min: 10, max: 20, step: 2, barMark: '2', group: 'Deck Reinforcement' },
+    { key: 'm2Spacing', label: 'Mark 2 Bot Trans. Spacing', category: 'spacing', unit: 'mm c/c', defaultValue: 110, min: 75, max: 200, step: 5, barMark: '2', group: 'Deck Reinforcement' },
+    { key: 'm4Dia', label: 'Mark 4 Top Dist. Bar Dia', category: 'dia', unit: 'mm Φ', defaultValue: 10, min: 8, max: 16, step: 2, barMark: '4', group: 'Deck Reinforcement' },
+    { key: 'm4Spacing', label: 'Mark 4 Top Dist. Spacing', category: 'spacing', unit: 'mm c/c', defaultValue: 200, min: 100, max: 250, step: 10, barMark: '4', group: 'Deck Reinforcement' },
+    { key: 'm5Dia', label: 'Mark 5 Bot Dist. Bar Dia', category: 'dia', unit: 'mm Φ', defaultValue: 10, min: 8, max: 16, step: 2, barMark: '5', group: 'Deck Reinforcement' },
+    { key: 'm5Spacing', label: 'Mark 5 Bot Dist. Spacing', category: 'spacing', unit: 'mm c/c', defaultValue: 200, min: 100, max: 250, step: 10, barMark: '5', group: 'Deck Reinforcement' },
+    { key: 'm6Dia', label: 'Mark 6 Haunch Bar Dia', category: 'dia', unit: 'mm Φ', defaultValue: 8, min: 8, max: 16, step: 2, barMark: '6', group: 'Haunch & Crash Barrier' },
+    { key: 'm6Spacing', label: 'Mark 6 Haunch Bar Spacing', category: 'spacing', unit: 'mm c/c', defaultValue: 200, min: 100, max: 250, step: 10, barMark: '6', group: 'Haunch & Crash Barrier' },
+    { key: 'm15Dia', label: 'Mark 15 Crash Barrier Loop Dia', category: 'dia', unit: 'mm Φ', defaultValue: 12, min: 10, max: 16, step: 2, barMark: '15', group: 'Haunch & Crash Barrier' },
+    { key: 'm15Spacing', label: 'Mark 15 Crash Barrier Spacing', category: 'spacing', unit: 'mm c/c', defaultValue: 150, min: 100, max: 200, step: 10, barMark: '15', group: 'Haunch & Crash Barrier' },
+  ],
+  derivedFormulas: {
+    overhangW: 'max(600, (deckWidth - (numGirders - 1) * girderSpacing) / 2)',
+    totalDepth: 'deckSlabThick + haunchDepth + steelWebDepth + 60',
+    halfSpan: 'spanLength / 2',
+  },
+  views: [
+    {
+      id: 'comp_section_aa',
+      title: 'SECTION A-A (LONGITUDINAL DECK SLAB & COMPOSITE STEEL GIRDER)',
+      subtitle: 'Top & Bottom Distribution Bars (4, 5) · Transverse Bar Dots (1, 2) · Steel Plate Girder',
+      scaleLabel: 'SCALE 1:75',
+      sheetX: 90,
+      sheetY: 130,
+      mmToSheetPx: 0.088,
+      modelWidthMm: 'spanLength',
+      modelHeightMm: 'totalDepth',
+      primitives: [
+        // RCC Deck Slab
+        { kind: 'rect', layer: 'concrete', x: 0, y: 0, w: 'spanLength', h: 'deckSlabThick' },
+        // Haunch band
+        { kind: 'rect', layer: 'concrete', x: 0, y: 'deckSlabThick', w: 'spanLength', h: 'haunchDepth' },
+        // Steel Plate Girder Top Flange, Web, Bottom Flange
+        { kind: 'rect', layer: 'concrete', x: 150, y: 'deckSlabThick + haunchDepth', w: 'spanLength - 300', h: 30 },
+        { kind: 'rect', layer: 'void', x: 150, y: 'deckSlabThick + haunchDepth + 30', w: 'spanLength - 300', h: 'steelWebDepth' },
+        { kind: 'rect', layer: 'concrete', x: 150, y: 'deckSlabThick + haunchDepth + 30 + steelWebDepth', w: 'spanLength - 300', h: 30 },
+        // Top longitudinal bar (Mark 4) & Bottom longitudinal bar (Mark 5)
+        { kind: 'rebarLine', barMark: '4', x1: 'clearCover', y1: 'clearCover', x2: 'spanLength - clearCover', y2: 'clearCover', hookStartDy: 140, hookEndDy: 140, dashed: true },
+        { kind: 'rebarLine', barMark: '5', x1: 'clearCover', y1: 'deckSlabThick - clearCover', x2: 'spanLength - clearCover', y2: 'deckSlabThick - clearCover', hookStartDy: -140, hookEndDy: -140 },
+        // Transverse bar dots (Mark 1 Top, Mark 2 Bot)
+        { kind: 'rebarDotArray', barMark: '1', x1: 'clearCover + 120', y1: 'clearCover + 18', x2: 'spanLength - clearCover - 120', y2: 'clearCover + 18', spacing: 'm1Spacing * 4', radiusMm: 18 },
+        { kind: 'rebarDotArray', barMark: '2', x1: 'clearCover + 120', y1: 'deckSlabThick - clearCover - 18', x2: 'spanLength - clearCover - 120', y2: 'deckSlabThick - clearCover - 18', spacing: 'm2Spacing * 4', radiusMm: 18 },
+        // Centerline & Dimensions
+        { kind: 'centerline', x1: 'halfSpan', y1: -220, x2: 'halfSpan', y2: 'totalDepth + 220', label: 'CL OF SPAN' },
+        { kind: 'dimH', x1: 0, x2: 'spanLength', y: -320, extY1: 0, extY2: 0, prefix: 'SPAN L = ', suffix: ' mm' },
+        { kind: 'dimV', x: -340, y1: 0, y2: 'deckSlabThick', extX1: 0, extX2: 0 },
+        { kind: 'dimV', x: 'spanLength + 340', y1: 0, y2: 'totalDepth', extX1: 'spanLength', extX2: 'spanLength' },
+        { kind: 'callout', barMark: '4', targetX: 'spanLength * 0.28', targetY: 'clearCover', bubbleX: 'spanLength * 0.28', bubbleY: -180, suffixExpr: 'Ø{{m4Dia}}@{{m4Spacing}} TOP DIST' },
+        { kind: 'callout', barMark: '5', targetX: 'spanLength * 0.70', targetY: 'deckSlabThick - clearCover', bubbleX: 'spanLength * 0.70', bubbleY: 'deckSlabThick + 280', suffixExpr: 'Ø{{m5Dia}}@{{m5Spacing}} BOT DIST' },
+      ],
+    },
+    {
+      id: 'comp_plan_half',
+      title: 'PLAN — HALF TOP REINFORCEMENT / HALF BOTTOM REINFORCEMENT',
+      subtitle: 'Left Half: Top Mat (Marks 1 & 4 Dashed) · Right Half: Bottom Mat (Marks 2 & 5 Solid)',
+      scaleLabel: 'SCALE 1:75',
+      sheetX: 90,
+      sheetY: 500,
+      mmToSheetPx: 0.068,
+      modelWidthMm: 'spanLength',
+      modelHeightMm: 'deckWidth',
+      primitives: [
+        // Outer deck boundary
+        { kind: 'rect', layer: 'concrete', x: 0, y: 0, w: 'spanLength', h: 'deckWidth' },
+        // Crash barrier edge strips
+        { kind: 'rect', layer: 'dim', x: 0, y: 0, w: 'spanLength', h: 'crashBarrierWidth', dashed: true },
+        { kind: 'rect', layer: 'dim', x: 0, y: 'deckWidth - crashBarrierWidth', w: 'spanLength', h: 'crashBarrierWidth', dashed: true },
+        // Girder centerlines
+        { kind: 'centerline', x1: -250, y1: 'overhangW', x2: 'spanLength + 250', y2: 'overhangW', label: 'CL GIRDER G1' },
+        { kind: 'centerline', x1: -250, y1: 'deckWidth / 2', x2: 'spanLength + 250', y2: 'deckWidth / 2', label: 'CL CARRIAGEWAY' },
+        { kind: 'centerline', x1: -250, y1: 'deckWidth - overhangW', x2: 'spanLength + 250', y2: 'deckWidth - overhangW', label: 'CL GIRDER Gn' },
+        { kind: 'centerline', x1: 'halfSpan', y1: -300, x2: 'halfSpan', y2: 'deckWidth + 300', label: 'HALF TOP | HALF BOT' },
+        // Left Half: Top Transverse (Mark 1, dashed) & Top Dist (Mark 4, dashed)
+        { kind: 'rebarLineArray', barMark: '1', axis: 'x', spanStart: 250, spanEnd: 'halfSpan - 150', spacing: 'm1Spacing * 8', segStart: 120, segEnd: 'deckWidth - 120', dashed: true },
+        { kind: 'rebarLineArray', barMark: '4', axis: 'y', spanStart: 250, spanEnd: 'deckWidth - 250', spacing: 'm4Spacing * 5', segStart: 120, segEnd: 'halfSpan - 120', dashed: true },
+        // Right Half: Bottom Transverse (Mark 2, solid) & Bot Dist (Mark 5, solid)
+        { kind: 'rebarLineArray', barMark: '2', axis: 'x', spanStart: 'halfSpan + 150', spanEnd: 'spanLength - 250', spacing: 'm2Spacing * 8', segStart: 120, segEnd: 'deckWidth - 120' },
+        { kind: 'rebarLineArray', barMark: '5', axis: 'y', spanStart: 250, spanEnd: 'deckWidth - 250', spacing: 'm5Spacing * 5', segStart: 'halfSpan + 120', segEnd: 'spanLength - 120' },
+        // Dimensions & Callouts
+        { kind: 'dimH', x1: 0, x2: 'spanLength', y: -420, extY1: 0, extY2: 0 },
+        { kind: 'dimV', x: -420, y1: 0, y2: 'deckWidth', extX1: 0, extX2: 0, prefix: 'W = ' },
+        { kind: 'dimV', x: 'spanLength + 420', y1: 'crashBarrierWidth', y2: 'deckWidth - crashBarrierWidth', extX1: 'spanLength', extX2: 'spanLength', prefix: 'CW = ' },
+        { kind: 'callout', barMark: '1', targetX: 'spanLength * 0.25', targetY: 'deckWidth * 0.22', bubbleX: 'spanLength * 0.25', bubbleY: -220, suffixExpr: 'Ø{{m1Dia}}@{{m1Spacing}} TOP' },
+        { kind: 'callout', barMark: '2', targetX: 'spanLength * 0.75', targetY: 'deckWidth * 0.22', bubbleX: 'spanLength * 0.75', bubbleY: -220, suffixExpr: 'Ø{{m2Dia}}@{{m2Spacing}} BOT' },
+      ],
+    },
+    {
+      id: 'comp_section_bb',
+      title: 'SECTION B-B — TYPICAL DECK CROSS-SECTION OVER STEEL PLATE GIRDERS',
+      subtitle: 'Composite Steel Plate Girders · Haunch Bars (6) · Deck Mats (1, 2) · NJ Crash Barriers',
+      scaleLabel: 'SCALE 1:50',
+      sheetX: 90,
+      sheetY: 1380,
+      mmToSheetPx: 0.088,
+      modelWidthMm: 'deckWidth',
+      modelHeightMm: 'totalDepth + crashBarrierHeight',
+      primitives: [
+        // Left & Right Crash Barriers
+        { kind: 'rect', layer: 'concrete', x: 0, y: 0, w: 'crashBarrierWidth', h: 'crashBarrierHeight' },
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth - crashBarrierWidth', y: 0, w: 'crashBarrierWidth', h: 'crashBarrierHeight' },
+        // Deck Slab
+        { kind: 'rect', layer: 'concrete', x: 0, y: 'crashBarrierHeight', w: 'deckWidth', h: 'deckSlabThick' },
+        // Exterior & Interior Steel Plate Girders (Left, Mid-Left, Mid-Right, Right)
+        { kind: 'rect', layer: 'concrete', x: 'overhangW - steelTopFlangeW / 2', y: 'crashBarrierHeight + deckSlabThick', w: 'steelTopFlangeW', h: 'haunchDepth' },
+        { kind: 'rect', layer: 'concrete', x: 'overhangW - 30', y: 'crashBarrierHeight + deckSlabThick + haunchDepth', w: 60, h: 'steelWebDepth' },
+        { kind: 'rect', layer: 'concrete', x: 'overhangW - steelBotFlangeW / 2', y: 'crashBarrierHeight + deckSlabThick + haunchDepth + steelWebDepth', w: 'steelBotFlangeW', h: 40 },
+
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth / 2 - girderSpacing / 2 - steelTopFlangeW / 2', y: 'crashBarrierHeight + deckSlabThick', w: 'steelTopFlangeW', h: 'haunchDepth' },
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth / 2 - girderSpacing / 2 - 30', y: 'crashBarrierHeight + deckSlabThick + haunchDepth', w: 60, h: 'steelWebDepth' },
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth / 2 - girderSpacing / 2 - steelBotFlangeW / 2', y: 'crashBarrierHeight + deckSlabThick + haunchDepth + steelWebDepth', w: 'steelBotFlangeW', h: 40 },
+
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth / 2 + girderSpacing / 2 - steelTopFlangeW / 2', y: 'crashBarrierHeight + deckSlabThick', w: 'steelTopFlangeW', h: 'haunchDepth' },
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth / 2 + girderSpacing / 2 - 30', y: 'crashBarrierHeight + deckSlabThick + haunchDepth', w: 60, h: 'steelWebDepth' },
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth / 2 + girderSpacing / 2 - steelBotFlangeW / 2', y: 'crashBarrierHeight + deckSlabThick + haunchDepth + steelWebDepth', w: 'steelBotFlangeW', h: 40 },
+
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth - overhangW - steelTopFlangeW / 2', y: 'crashBarrierHeight + deckSlabThick', w: 'steelTopFlangeW', h: 'haunchDepth' },
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth - overhangW - 30', y: 'crashBarrierHeight + deckSlabThick + haunchDepth', w: 60, h: 'steelWebDepth' },
+        { kind: 'rect', layer: 'concrete', x: 'deckWidth - overhangW - steelBotFlangeW / 2', y: 'crashBarrierHeight + deckSlabThick + haunchDepth + steelWebDepth', w: 'steelBotFlangeW', h: 40 },
+
+        // Deck Top & Bottom Transverse Bars (Marks 1 & 2)
+        { kind: 'rebarLine', barMark: '1', x1: 'clearCover', y1: 'crashBarrierHeight + clearCover', x2: 'deckWidth - clearCover', y2: 'crashBarrierHeight + clearCover', hookStartDy: 120, hookEndDy: 120 },
+        { kind: 'rebarLine', barMark: '2', x1: 'clearCover', y1: 'crashBarrierHeight + deckSlabThick - clearCover', x2: 'deckWidth - clearCover', y2: 'crashBarrierHeight + deckSlabThick - clearCover', hookStartDy: -120, hookEndDy: -120 },
+        // Haunch stirrup loops (Mark 6)
+        { kind: 'stirrupLoop', barMark: '6', x: 'overhangW - steelTopFlangeW / 2 + 40', y: 'crashBarrierHeight + deckSlabThick - 30', w: 'steelTopFlangeW - 80', h: 'haunchDepth + 20' },
+        { kind: 'stirrupLoop', barMark: '6', x: 'deckWidth - overhangW - steelTopFlangeW / 2 + 40', y: 'crashBarrierHeight + deckSlabThick - 30', w: 'steelTopFlangeW - 80', h: 'haunchDepth + 20' },
+        // Crash Barrier Loops (Mark 15)
+        { kind: 'stirrupLoop', barMark: '15', x: 'clearCover', y: 'clearCover', w: 'crashBarrierWidth - 2 * clearCover', h: 'crashBarrierHeight + deckSlabThick - 2 * clearCover' },
+        { kind: 'stirrupLoop', barMark: '15', x: 'deckWidth - crashBarrierWidth + clearCover', y: 'clearCover', w: 'crashBarrierWidth - 2 * clearCover', h: 'crashBarrierHeight + deckSlabThick - 2 * clearCover' },
+
+        // Dimensions
+        { kind: 'dimH', x1: 0, x2: 'deckWidth', y: -220, extY1: 0, extY2: 0 },
+        { kind: 'dimH', x1: 'crashBarrierWidth', x2: 'deckWidth - crashBarrierWidth', y: -80, extY1: 0, extY2: 0, prefix: 'CW = ' },
+        { kind: 'dimV', x: -300, y1: 'crashBarrierHeight', y2: 'crashBarrierHeight + deckSlabThick', extX1: 0, extX2: 0 },
+        { kind: 'callout', barMark: '6', targetX: 'overhangW', targetY: 'crashBarrierHeight + deckSlabThick + haunchDepth / 2', bubbleX: 'overhangW + 700', bubbleY: 'crashBarrierHeight + deckSlabThick + 450', suffixExpr: 'Ø{{m6Dia}}@{{m6Spacing}} HAUNCH' },
+        { kind: 'callout', barMark: '15', targetX: 'crashBarrierWidth / 2', targetY: 'crashBarrierHeight * 0.4', bubbleX: 'crashBarrierWidth + 600', bubbleY: 'crashBarrierHeight * 0.25', suffixExpr: 'Ø{{m15Dia}}@{{m15Spacing}} CRASH BARRIER' },
+      ],
+    },
+  ],
+  bbsItems: [
+    {
+      barMark: '1',
+      description: 'Deck Slab Top Transverse Main Bars',
+      zoneLabel: 'Top Mat (Full Span)',
+      shapeLabel: 'U-Hooks Both Ends',
+      diaKey: 'm1Dia',
+      spacingKey: 'm1Spacing',
+      countExpr: 'ceil(spanLength / m1Spacing) + 1',
+      cuttingLengthExpr: 'deckWidth - 2 * clearCover + 2 * (deckSlabThick - 2 * clearCover)',
+    },
+    {
+      barMark: '2',
+      description: 'Deck Slab Bottom Transverse Main Bars',
+      zoneLabel: 'Bottom Mat (Full Span)',
+      shapeLabel: 'U-Hooks Both Ends',
+      diaKey: 'm2Dia',
+      spacingKey: 'm2Spacing',
+      countExpr: 'ceil(spanLength / m2Spacing) + 1',
+      cuttingLengthExpr: 'deckWidth - 2 * clearCover + 2 * (deckSlabThick - 2 * clearCover)',
+    },
+    {
+      barMark: '4',
+      description: 'Deck Slab Top Longitudinal Distribution Bars',
+      zoneLabel: 'Top Mat (Full Width)',
+      shapeLabel: 'Straight + End Hooks',
+      diaKey: 'm4Dia',
+      spacingKey: 'm4Spacing',
+      countExpr: 'ceil(deckWidth / m4Spacing) + 1',
+      cuttingLengthExpr: 'spanLength - 2 * clearCover + 2 * 200',
+    },
+    {
+      barMark: '5',
+      description: 'Deck Slab Bottom Longitudinal Distribution Bars',
+      zoneLabel: 'Bottom Mat (Full Width)',
+      shapeLabel: 'Straight + End Hooks',
+      diaKey: 'm5Dia',
+      spacingKey: 'm5Spacing',
+      countExpr: 'ceil(deckWidth / m5Spacing) + 1',
+      cuttingLengthExpr: 'spanLength - 2 * clearCover + 2 * 200',
+    },
+    {
+      barMark: '6',
+      description: 'Haunch Reinforcement Bars Over Steel Girders',
+      zoneLabel: 'All Girder Haunches',
+      shapeLabel: 'Bent Haunch Tie',
+      diaKey: 'm6Dia',
+      spacingKey: 'm6Spacing',
+      countExpr: 'numGirders * (ceil(spanLength / m6Spacing) + 1)',
+      cuttingLengthExpr: 'steelTopFlangeW + 2 * haunchDepth + 600',
+    },
+    {
+      barMark: '15',
+      description: 'RCC Crash Barrier Closed Stirrups & Dowels (Both Sides)',
+      zoneLabel: 'Left & Right Crash Barriers',
+      shapeLabel: 'NJ Closed Loop',
+      diaKey: 'm15Dia',
+      spacingKey: 'm15Spacing',
+      countExpr: '2 * (ceil(spanLength / m15Spacing) + 1)',
+      cuttingLengthExpr: '2 * (crashBarrierHeight + crashBarrierWidth) + 2 * deckSlabThick',
+    },
+  ],
+};
+
+/** Built-in declarative multi-view bridge templates (synced with Design Line Smart Bridge v2 Bridge Type Registry) */
+export const BUILTIN_DECLARATIVE_TEMPLATES: DeclarativeBridgeTemplate[] = [
+  COMPOSITE_STEEL_PLATE_TEMPLATE,
+  RCC_TBEAM_BRIDGE_TEMPLATE,
+  RCC_BOX_CULVERT_TEMPLATE,
+];
 
 // ============================================================================
 // Native AutoCAD AutoLISP (.LSP) Compiler for Declarative Multi-View Templates

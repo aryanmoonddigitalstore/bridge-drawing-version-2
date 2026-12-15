@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BridgeSuiteCadSheet } from './components/cad/BridgeSuiteCadSheet';
 import {
   BLUEPRINT_CAD_PALETTE,
@@ -15,6 +15,17 @@ import { GirderCadSheet } from './components/cad/GirderCadSheet';
 import { SUITE_SHEET_H, SUITE_SHEET_W } from './components/cad/sheets/SuiteSharedSvg';
 import { BridgeSuiteControlPanel } from './components/controls/BridgeSuiteControlPanel';
 import { DeclarativeVariablePanel } from './components/controls/DeclarativeVariablePanel';
+import { SteelComplianceStrip } from './components/controls/SteelComplianceStrip';
+import {
+  mapHandoverToBridgeSuite,
+  mapHandoverToDeclarativeVars,
+  ParsedHandoverSummary,
+  parseAndValidateHandover,
+} from './model/designLineHandover';
+import {
+  evaluateTemplateCompliance,
+  SteelAreaDemandMap,
+} from './model/rebarAutoSizer';
 import {
   ControlTab,
   ParametricControlPanel,
@@ -882,6 +893,135 @@ export default function App() {
     }, 120);
   };
 
+  // --- Design Line Smart Bridge v2 Handover State & Live Compliance ---
+  const handoverFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importedHandover, setImportedHandover] = useState<ParsedHandoverSummary | null>(null);
+  const [activeSpanGroupIdx, setActiveSpanGroupIdx] = useState<number>(0);
+  const [handoverDemands, setHandoverDemands] = useState<SteelAreaDemandMap>({});
+  const [handoverToast, setHandoverToast] = useState<string | null>(null);
+
+  const applyHandoverSpanGroup = useCallback(
+    (summary: ParsedHandoverSummary, groupIdx: number) => {
+      const grp = summary.spanGroups[groupIdx] ?? summary.spanGroups[0];
+      const spanIdx = grp?.primarySpanIndex ?? 0;
+      const targetId = grp?.recommendedTemplateId;
+
+      if (targetId && targetId !== 'psc-l-girder') {
+        const matchedTpl = [...BUILTIN_DECLARATIVE_TEMPLATES, ...customTemplates].find(
+          (t) => t.id === targetId
+        );
+        if (matchedTpl) {
+          const mapped = mapHandoverToDeclarativeVars(summary.payload, matchedTpl, spanIdx);
+          setActiveTemplateId(matchedTpl.id);
+          setDeclarativeVarMap((prev) => ({
+            ...prev,
+            [matchedTpl.id]: mapped.values,
+          }));
+          setHandoverDemands(mapped.demands);
+          setActiveView('sheet');
+          return;
+        }
+      }
+
+      // Default / PSCI -> map into unified 10-sheet PSC I-Girder suite
+      const mapped = mapHandoverToBridgeSuite(summary.payload, spanIdx);
+      setActiveTemplateId('psc-l-girder');
+      if (mapped.suitePatch.common) {
+        setBridgeSuite((prev) => ({
+          ...prev,
+          common: { ...prev.common, ...mapped.suitePatch.common },
+          ...(mapped.suitePatch.bearingForce
+            ? { bearingForce: mapped.suitePatch.bearingForce }
+            : {}),
+        }));
+      }
+      if (mapped.girderPatch) {
+        setParams((prev) => ({ ...prev, ...mapped.girderPatch }));
+      }
+      setHandoverDemands(mapped.demands);
+      setActiveView('sheet');
+    },
+    [customTemplates]
+  );
+
+  const handleImportHandoverJson = useCallback(
+    (rawJson: unknown, persistToServer = true) => {
+      try {
+        const summary = parseAndValidateHandover(rawJson);
+        setImportedHandover(summary);
+        setActiveSpanGroupIdx(0);
+        applyHandoverSpanGroup(summary, 0);
+        setHandoverToast(
+          `Imported ${summary.projectName} (${summary.bridgeType} · ${summary.spanGroups.length} span group${summary.spanGroups.length > 1 ? 's' : ''})`
+        );
+        if (persistToServer) {
+          fetch('/api/handover/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ handover: summary.payload }),
+          }).catch(() => {});
+        }
+      } catch (err) {
+        setHandoverToast(
+          `Handover import error: ${err instanceof Error ? err.message : 'Invalid JSON'}`
+        );
+      }
+    },
+    [applyHandoverSpanGroup]
+  );
+
+  const handleSelectSpanGroup = useCallback(
+    (idx: number) => {
+      if (!importedHandover) return;
+      setActiveSpanGroupIdx(idx);
+      applyHandoverSpanGroup(importedHandover, idx);
+    },
+    [importedHandover, applyHandoverSpanGroup]
+  );
+
+  const handleHandoverFileChange: React.ChangeEventHandler<HTMLInputElement> = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        handleImportHandoverJson(parsed, true);
+      } catch {
+        setHandoverToast('Selected file is not valid JSON.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('handover') === 'latest') {
+      fetch('/api/handover/latest')
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.ok && data.handover) {
+            handleImportHandoverJson(data.handover, false);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [handleImportHandoverJson]);
+
+  const liveComplianceResults = useMemo(() => {
+    if (!importedHandover || Object.keys(handoverDemands).length === 0) return [];
+    const activeVars: Record<string, number> = activeDeclarativeTemplate
+      ? activeDeclarativeValues
+      : {
+          deckMainDia: bridgeSuite.deckSlab.bars[0]?.dia ?? 12,
+          deckMainSpacing: bridgeSuite.deckSlab.bars[0]?.spacingMm ?? 150,
+          stirrupDia: params.bars.d1.dia,
+          stirrupSpacing: params.bars.d1.spacing ?? 150,
+        };
+    return evaluateTemplateCompliance(activeVars, handoverDemands);
+  }, [importedHandover, handoverDemands, activeDeclarativeTemplate, activeDeclarativeValues, bridgeSuite, params]);
+
   const aiWorkspaceContext = useMemo(() => {
     const suiteVarSnapshot: Record<string, number> = {
       ...params.geometry,
@@ -965,6 +1105,17 @@ export default function App() {
       activeVariablesSnapshot,
       activeTextSnapshot,
       activeTemplateSpec: activeDeclarativeTemplate ?? undefined,
+      handoverContext: importedHandover
+        ? {
+            projectName: importedHandover.projectName,
+            bridgeType: importedHandover.bridgeType,
+            isMixedBridge: importedHandover.isMixedBridge,
+            engineMode: importedHandover.engineMode,
+            componentSteelZoneGuides:
+              importedHandover.payload.steel_requirement_report.component_steel_zone_guides,
+            geometry3d: importedHandover.payload.geometry_3d,
+          }
+        : undefined,
     };
   }, [
     activeTemplateId,
@@ -975,6 +1126,7 @@ export default function App() {
     allDeclarativeTemplates,
     bridgeSuite,
     params,
+    importedHandover,
   ]);
 
   const palette = cadTheme === 'blueprint' ? BLUEPRINT_CAD_PALETTE : PAPER_CAD_PALETTE;
@@ -1064,8 +1216,22 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Zone 3: 1 Primary Action */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: FEA Handover Import & Primary AutoLISP Export */}
+        <div className="flex items-center gap-2 shrink-0">
+          <input
+            ref={handoverFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleHandoverFileChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => handoverFileInputRef.current?.click()}
+            className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
+          >
+            Import FEA JSON
+          </button>
           <button
             type="button"
             onClick={handleDownloadAutoLisp}
@@ -1075,6 +1241,31 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {handoverToast && (
+        <div className="no-print px-5 py-1 bg-blue-50 border-b border-blue-200 text-blue-900 text-xs flex items-center justify-between shrink-0">
+          <span>{handoverToast}</span>
+          <button
+            type="button"
+            onClick={() => setHandoverToast(null)}
+            className="text-blue-600 hover:text-blue-900 font-semibold ml-4"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <SteelComplianceStrip
+        handover={importedHandover}
+        activeSpanGroupIdx={activeSpanGroupIdx}
+        onSelectSpanGroup={handleSelectSpanGroup}
+        complianceResults={liveComplianceResults}
+        refPdfPath={activeDeclarativeTemplate?.refPdfPath}
+        onClearHandover={() => {
+          setImportedHandover(null);
+          setHandoverDemands({});
+        }}
+      />
 
       {/* Mobile Navigation & Variable Drawer Toggle */}
       <div className="no-print lg:hidden px-3 pt-2 space-y-2 shrink-0">

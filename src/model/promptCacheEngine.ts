@@ -357,6 +357,14 @@ export interface ActiveWorkspaceContextPayload {
   activeVariablesSnapshot: Record<string, number>;
   activeTextSnapshot?: Record<string, string>;
   activeTemplateSpec?: DeclarativeBridgeTemplate;
+  handoverContext?: {
+    projectName: string;
+    bridgeType: string;
+    isMixedBridge: boolean;
+    engineMode: string;
+    componentSteelZoneGuides?: unknown[];
+    geometry3d?: unknown;
+  };
 }
 
 export function buildDynamicUserTurnContent(
@@ -404,6 +412,23 @@ export function buildDynamicUserTurnContent(
       (extraLines.length > 0 ? `\n${extraLines.join('\n')}` : '')
   );
 
+  if (ctx.handoverContext) {
+    sections.push(
+      `\n[IMPORTED DESIGN LINE SMART BRIDGE FEA HANDOVER]\n` +
+        JSON.stringify(
+          {
+            projectName: ctx.handoverContext.projectName,
+            bridgeType: ctx.handoverContext.bridgeType,
+            isMixedBridge: ctx.handoverContext.isMixedBridge,
+            engineMode: ctx.handoverContext.engineMode,
+            component_steel_zone_guides: ctx.handoverContext.componentSteelZoneGuides ?? [],
+            geometry_3d: ctx.handoverContext.geometry3d ?? {},
+          },
+          null,
+          2
+        ).slice(0, 6000)
+    );
+  }
   return sections.join('\n');
 }
 

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { promisify } from 'util';
 import { Content, GoogleGenAI, Part } from '@google/genai';
 import { DeclarativeBridgeTemplate } from './src/model/bridgeTemplates';
+import { parseAndValidateHandover } from './src/model/designLineHandover';
 import {
   ActiveWorkspaceContextPayload,
   AiProviderId,
@@ -576,6 +577,20 @@ async function callGeminiFlashApi(params: {
 async function startServer() {
   ensureDirs();
   const app = express();
+  const ALLOWED_ORIGINS = new Set(['http://127.0.0.1:8770', 'http://localhost:8770']);
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
   app.use(express.json({ limit: '30mb' }));
   app.use('/review_crops', express.static(REVIEW_DIR));
   app.use('/pdf_drawings', express.static(PDF_DRAWINGS_DIR));
@@ -1239,6 +1254,69 @@ async function startServer() {
     const updated = readCustomTemplates().filter((t) => t.id !== id);
     writeCustomTemplates(updated);
     res.json({ ok: true, templates: updated });
+  });
+
+  // --- Design Line Smart Bridge v2 -> CAD Studio Handover Routes ---
+
+  const DATA_DIR = path.resolve(process.cwd(), 'data');
+  const LAST_HANDOVER_PATH = path.join(DATA_DIR, 'last_handover.json');
+
+  app.post('/api/handover/import', (req, res) => {
+    try {
+      const rawPayload = req.body?.handover ?? req.body;
+      const summary = parseAndValidateHandover(rawPayload);
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      fs.writeFileSync(LAST_HANDOVER_PATH, JSON.stringify(summary.payload, null, 2), 'utf-8');
+      res.json({
+        ok: true,
+        projectName: summary.projectName,
+        engineMode: summary.engineMode,
+        bridgeType: summary.bridgeType,
+        isMixedBridge: summary.isMixedBridge,
+        allPass: summary.allPass,
+        worstDc: summary.worstDc,
+        span_types: summary.spanGroups.map((g) => g.bridgeTypeCode),
+        spanGroups: summary.spanGroups,
+        recommendedTemplates: summary.recommendedTemplateIds,
+        warnings: summary.warnings,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Invalid Design Line handover JSON payload.',
+      });
+    }
+  });
+
+  app.get('/api/handover/latest', (_req, res) => {
+    if (!fs.existsSync(LAST_HANDOVER_PATH)) {
+      res.status(404).json({ ok: false, error: 'No Design Line handover JSON imported yet.' });
+      return;
+    }
+    try {
+      const raw = JSON.parse(fs.readFileSync(LAST_HANDOVER_PATH, 'utf-8'));
+      const summary = parseAndValidateHandover(raw);
+      res.json({
+        ok: true,
+        handover: summary.payload,
+        summary: {
+          projectName: summary.projectName,
+          engineMode: summary.engineMode,
+          bridgeType: summary.bridgeType,
+          isMixedBridge: summary.isMixedBridge,
+          allPass: summary.allPass,
+          worstDc: summary.worstDc,
+          spanGroups: summary.spanGroups,
+          recommendedTemplates: summary.recommendedTemplateIds,
+          warnings: summary.warnings,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to parse stored handover JSON.',
+      });
+    }
   });
 
   // --- Continuous Expert Chat Session Management ---
